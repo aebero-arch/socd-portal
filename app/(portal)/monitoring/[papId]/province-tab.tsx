@@ -4,7 +4,7 @@ import { useState, useTransition, useCallback, Fragment } from "react";
 import { DELIVERABLE_LABEL, deliverableState, todayInManila } from "@/lib/deliverable";
 import {
   Filter,
-  RefreshCw, Edit2, CalendarDays, Calculator,
+  RefreshCw, Edit2, CalendarDays, Calculator, Construction,
 } from "lucide-react";
 import type { Pap, PapActivity, PapSubmission, PortalRole } from "@/lib/types";
 import { upsertSubmission, getActivities, getSubmissions } from "@/lib/monitoring-actions";
@@ -162,42 +162,20 @@ function groupActivitiesHierarchical(acts: PapActivity[]): CategoryGroup[] {
   return categories;
 }
 
-// ── Rating helpers ──────────────────────────────────────────────────────────
-function calcQualityRating(rr: number | null): number | null {
-  if (rr === null) return null;
-  if (rr >= 95) return 5.0;
-  if (rr >= 90) return 4.0;
-  if (rr >= 80) return 3.0;
-  return 2.0;
-}
-
-function calcTimelinessRating(deadline: string, actual: string | null): number | null {
-  if (!actual) return null;
-  return new Date(actual) <= new Date(deadline) ? 5.0 : 3.0;
-}
-
-function calcAverage(vals: (number | null)[]): number | null {
-  const valid = vals.filter((v): v is number => v !== null);
-  if (!valid.length) return null;
-  return Math.round((valid.reduce((a, b) => a + b, 0) / valid.length) * 100) / 100;
-}
-
 function fmtDate(iso: string | null) {
   if (!iso) return "—";
   const [y, m, d] = iso.split("-");
   return `${m}/${d}/${y}`;
 }
 
-function RatingBadge({ value }: { value: number | null }) {
-  if (value === null) return <span className="text-ink-400/40 text-xs">—</span>;
-  const color =
-    value >= 4.5 ? "bg-emerald-100 text-emerald-700" :
-    value >= 3.5 ? "bg-blue-100 text-blue-700" :
-    value >= 2.5 ? "bg-amber-100 text-amber-700" :
-    "bg-red-100 text-red-700";
+/** A rating cell while the criteria are being set up: "—" if the activity is rated for this type, else N/A. */
+function PendingRating({ applies, label }: { applies: boolean; label: string }) {
+  if (!applies) {
+    return <span className="text-[10px] text-ink-400/30 font-mono" title={`Not rated for ${label}`}>N/A</span>;
+  }
   return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-mono font-semibold ${color}`}>
-      {value.toFixed(1)}
+    <span className="text-xs text-ink-400/60 italic" title={`${label} rating: under construction`}>
+      —
     </span>
   );
 }
@@ -222,9 +200,6 @@ function SubmissionEditModal({ activity, submission, office, userRole, onClose, 
   const [responseRate, setResponseRate]         = useState(
     submission?.response_rate != null ? String(submission.response_rate) : ""
   );
-  const [ratingQty, setRatingQty] = useState(
-    submission?.rating_quantity != null ? String(submission.rating_quantity) : ""
-  );
   const { busy: saving, error, run } = useSaveStatus();
   const [showCalculator, setShowCalculator] = useState(false);
 
@@ -240,7 +215,6 @@ function SubmissionEditModal({ activity, submission, office, userRole, onClose, 
     }
     if (isRSSO) {
       patch.rsso_remarks    = rssoRemarks || null;
-      patch.rating_quantity = ratingQty ? parseFloat(ratingQty) : null;
     }
     const ok = await run(async () => {
       await onSave(patch);
@@ -333,19 +307,6 @@ function SubmissionEditModal({ activity, submission, office, userRole, onClose, 
           </div>
         )}
 
-        {/* Rating Quantity — RSSO only */}
-        {isRSSO && (
-          <div>
-            <label className={labelCls}>Rating — Quantity (manual)</label>
-            <input
-              type="number" min="0" max="5" step="0.1"
-              value={ratingQty}
-              onChange={(e) => setRatingQty(e.target.value)}
-              placeholder="e.g. 4.5"
-              className={inputCls}
-            />
-          </div>
-        )}
         <FormError message={error} />
       </Dialog>
       {showCalculator && (
@@ -390,6 +351,7 @@ export default function ProvinceTab({
   const [isPending,       startTransition]     = useTransition();
 
   const isRSSO = userRole === "RSSO" || userRole === "SuperAdmin";
+  const [showIpcr, setShowIpcr] = useState(false);
   const today = todayInManila();
 
   const subMap = new Map<string, PapSubmission>();
@@ -441,7 +403,12 @@ export default function ProvinceTab({
     "Period", "Output / Deliverable", "Deadline",
     "Actual Submission", "RSSO Remarks", "PSO Remarks", "Response Rate (%)"
   ];
-  const ratingHeaders = ["Rating — Qty", "Rating — Quality", "Rating — Timeliness", "Avg Rating"];
+  // Field Awards ratings come first; IPCR ratings are a later release, so their
+  // column is off unless switched on. Both are empty until the criteria are added.
+  const ratingHeaders = [
+    "Field Awards Rating",
+    ...(showIpcr ? ["IPCR Rating"] : []),
+  ];
   const headers = showRatings ? [...baseHeaders, ...ratingHeaders, ""] : [...baseHeaders, ""];
 
   const hierarchicalGroups = groupActivitiesHierarchical(displayed);
@@ -477,12 +444,37 @@ export default function ProvinceTab({
           <RefreshCw size={12} className={isPending ? "animate-spin" : ""} />
           Refresh
         </button>
+        {showRatings && (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showIpcr}
+            onClick={() => setShowIpcr((v) => !v)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 border rounded-md text-xs font-mono transition-colors cursor-pointer ${
+              showIpcr ? "border-accent/40 bg-accent-50 text-accent-600" : "border-border text-ink-400 hover:text-ink hover:border-ink/30"
+            }`}
+            title="Show or hide the IPCR rating column"
+          >
+            IPCR column {showIpcr ? "on" : "off"}
+          </button>
+        )}
         <span className={`ml-auto font-mono text-[10px] px-2.5 py-1 rounded-full uppercase tracking-wider ${
           isRSSO ? "bg-accent/10 text-accent border border-accent/20" : "bg-ink/10 text-ink-400 border border-border"
         }`}>
           {userRole ?? "Guest"} role
         </span>
       </div>
+
+      {showRatings && (
+        <div role="note" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <Construction size={14} className="mt-0.5 shrink-0" />
+          <span>
+            Ratings are under construction. The Field Awards criteria are being set up
+            {showIpcr ? ", and IPCR ratings will follow in a later release" : ""}. The rating
+            column{showIpcr ? "s stay" : " stays"} empty until then.
+          </span>
+        </div>
+      )}
 
       {/* Table */}
       <div className="overflow-x-auto rounded-lg border border-border bg-surface shadow-sm">
@@ -535,9 +527,6 @@ export default function ProvinceTab({
 
                     {subGroup.activities.map((act) => {
                       const sub             = subMap.get(act.id);
-                      const qualityRating   = calcQualityRating(sub?.response_rate ?? null);
-                      const timelinessRating = calcTimelinessRating(act.deadline, sub?.actual_submission ?? null);
-                      const avgRating       = calcAverage([sub?.rating_quantity ?? null, qualityRating, timelinessRating]);
 
                       const periodText = act.activity_type === "monthly"
                         ? getActivityMonth(act)
@@ -609,13 +598,17 @@ export default function ProvinceTab({
                               : <span className="text-[10px] text-ink-400/30 font-mono">N/A</span>}
                           </td>
 
-                          {/* Ratings: RSSO always, PSO once released */}
+                          {/* Ratings: RSSO always, PSO once released. Empty until the criteria are added. */}
                           {showRatings && (
                             <>
-                              <td className="px-3 py-3"><RatingBadge value={sub?.rating_quantity ?? null} /></td>
-                              <td className="px-3 py-3"><RatingBadge value={qualityRating} /></td>
-                              <td className="px-3 py-3"><RatingBadge value={timelinessRating} /></td>
-                              <td className="px-3 py-3"><RatingBadge value={avgRating} /></td>
+                              <td className="px-3 py-3">
+                                <PendingRating applies={act.rate_field_awards} label="Field Awards" />
+                              </td>
+                              {showIpcr && (
+                                <td className="px-3 py-3">
+                                  <PendingRating applies={act.rate_ipcr} label="IPCR" />
+                                </td>
+                              )}
                             </>
                           )}
 

@@ -196,7 +196,6 @@ def init_db():
                     pso_remarks       TEXT          NULL,
                     response_rate     DECIMAL(5,2)  NULL,
                     rsso_remarks      TEXT          NULL,
-                    rating_quantity   DECIMAL(5,2)  NULL,
                     created_at        TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE KEY uq_submission (pap_monitoring_id, office),
                     FOREIGN KEY (pap_monitoring_id) REFERENCES pap_monitoring(id) ON DELETE CASCADE
@@ -335,6 +334,22 @@ def init_db():
                     db.execute(text(ddl))
                     db.commit()
                     print(f"Migration applied: added {table}.{column}", flush=True)
+
+            # Columns that are no longer used. Dropping one erases what it held, for good.
+            # pap_submissions.rating_quantity: the old Quantity rating, removed in Dec 2026
+            # when the old ratings were retired for the Field Awards ratings.
+            retired_columns = [("pap_submissions", "rating_quantity")]
+            for table, column in retired_columns:
+                exists = db.execute(text("""
+                    SELECT COUNT(*) FROM information_schema.columns
+                    WHERE table_schema = DATABASE()
+                      AND table_name   = :table
+                      AND column_name  = :column
+                """), {"table": table, "column": column}).scalar()
+                if exists:
+                    db.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
+                    db.commit()
+                    print(f"Migration applied: dropped {table}.{column}", flush=True)
 
             # Older code copied leave statuses into personnel.status and never reset them.
             # Status now follows approved leaves on the fly, so reset those leftovers: someone
@@ -785,7 +800,6 @@ class SubmissionUpsert(BaseModel):
     pso_remarks: Optional[str] = Field(default=None, max_length=2000)
     response_rate: Optional[float] = Field(default=None, ge=0, le=100)
     rsso_remarks: Optional[str] = Field(default=None, max_length=2000)
-    rating_quantity: Optional[float] = Field(default=None, ge=0, le=5)
 
 class FocalAssignment(BaseModel):
     focal_id: Optional[str] = None
@@ -1570,21 +1584,13 @@ def get_submissions(
             WHERE pm.pap_id = :pap_id
         """), {"pap_id": pap_id}).fetchall()
     else:
-        # PSO sees only their office, and ratings only once RSSO releases the PAP's year.
+        # PSO sees only their office
         rows = db.execute(text("""
             SELECT ps.*
             FROM pap_submissions ps
             JOIN pap_monitoring pm ON ps.pap_monitoring_id = pm.id
             WHERE pm.pap_id = :pap_id AND ps.office = :office
         """), {"pap_id": pap_id, "office": user.office}).fetchall()
-        pap = db.execute(text("SELECT year FROM paps WHERE id = :id"), {"id": pap_id}).fetchone()
-        if not (pap and _ratings_released(db, pap.year)):
-            out = []
-            for r in rows:
-                d = dict(r._mapping)
-                d["rating_quantity"] = None
-                out.append(d)
-            return out
     return [dict(r._mapping) for r in rows]
 
 @app.put("/api/submissions/{activity_id}/{office}")
@@ -1637,8 +1643,6 @@ def upsert_submission(
     if is_rsso:
         if body.rsso_remarks is not None:
             fields["rsso_remarks"] = body.rsso_remarks or None
-        if body.rating_quantity is not None:
-            fields["rating_quantity"] = body.rating_quantity
 
     try:
         existing = db.execute(
@@ -1858,38 +1862,13 @@ def set_pap_focal_persons(
     return {"success": True, "data": data}
 
 # ─────────────────────────────────────────────
-# Year-end Ratings
-# Same formulas as the province tab on the monitoring page:
-#   Quantity   = entered by RSSO
-#   Quality    = from response rate (>=95 -> 5, >=90 -> 4, >=80 -> 3, else 2)
-#   Timeliness = on or before the deadline -> 5, late -> 3
-#   Activity   = average of whichever of the three are available
-# Activities past their deadline with no rating count as MISSING_ACTIVITY_RATING.
-# Activities not yet due are left out.
-# Project rating (per province) = average of its activity ratings.
-# Province rating = average of its project ratings.
-# Focal person rating = average of the project ratings they are focal for.
-# Project rating (all provinces) = average of the province ratings.
+# Ratings
+# The old ratings (Quantity entered by RSSO, Quality from the response rate,
+# Timeliness from the submission date) were retired in Dec 2026. Field Awards
+# ratings come next, IPCR ratings later. Until then only the per-year switch
+# that shows or hides ratings from PSO accounts remains.
 # ─────────────────────────────────────────────
-MISSING_ACTIVITY_RATING = 1.0
 MANILA_TZ = timezone(timedelta(hours=8))
-
-def _quality_rating(response_rate):
-    if response_rate is None:
-        return None
-    rr = float(response_rate)
-    if rr >= 95:
-        return 5.0
-    if rr >= 90:
-        return 4.0
-    if rr >= 80:
-        return 3.0
-    return 2.0
-
-def _timeliness_rating(deadline, actual):
-    if not actual:
-        return None
-    return 5.0 if actual <= deadline else 3.0
 
 def _to_date(value):
     if value is None or isinstance(value, date):
@@ -1904,118 +1883,6 @@ def _mean(values):
 
 def _r2(value):
     return None if value is None else round(value + 1e-9, 2)
-
-def activity_rating(deadline, submission, today):
-    """Returns (rating, status). status is 'rated', 'missing' or 'pending'."""
-    deadline = _to_date(deadline)
-    if submission:
-        qty = submission.get("rating_quantity")
-        qty = float(qty) if qty is not None else None
-        quality = _quality_rating(submission.get("response_rate"))
-        timeliness = _timeliness_rating(deadline, _to_date(submission.get("actual_submission")))
-        avg = _mean([qty, quality, timeliness])
-        if avg is not None:
-            return round(avg + 1e-9, 2), "rated"
-    if deadline < today:
-        return MISSING_ACTIVITY_RATING, "missing"
-    return None, "pending"
-
-def compute_ratings(paps, activities, submissions, focal_rows, offices, today):
-    """
-    paps:        [{id, name}]
-    activities:  [{id, pap_id, deadline}]           (already limited to the year)
-    submissions: [{pap_monitoring_id, office, actual_submission, response_rate, rating_quantity}]
-    focal_rows:  [{pap_id, office, focal_id, focal_name, focal_office, alternate_id, alternate_name}]
-    offices:     provinces to include
-    """
-    sub_by_key = {(s["pap_monitoring_id"], s["office"]): s for s in submissions}
-    focal_by_key = {(f["pap_id"], f["office"]): f for f in focal_rows}
-    acts_by_pap = {}
-    for a in activities:
-        acts_by_pap.setdefault(a["pap_id"], []).append(a)
-
-    projects = []
-    office_project_ratings = {o: [] for o in offices}
-    focal_map = {}
-
-    for pap in sorted(paps, key=lambda p: p["name"].lower()):
-        pap_acts = acts_by_pap.get(pap["id"], [])
-        if not pap_acts:
-            continue
-        office_entries = []
-        raw_office_ratings = []
-        for office in offices:
-            counts = {"rated": 0, "missing": 0, "pending": 0}
-            ratings = []
-            for act in pap_acts:
-                rating, status = activity_rating(act["deadline"], sub_by_key.get((act["id"], office)), today)
-                counts[status] += 1
-                if rating is not None:
-                    ratings.append(rating)
-            office_rating = _mean(ratings)
-            focal = focal_by_key.get((pap["id"], office)) or {}
-            entry = {
-                "office": office,
-                "rating": _r2(office_rating),
-                "activities_total": len(pap_acts),
-                "activities_rated": counts["rated"],
-                "activities_missing": counts["missing"],
-                "activities_pending": counts["pending"],
-                "focal_id": focal.get("focal_id"),
-                "focal_name": focal.get("focal_name"),
-                "alternate_id": focal.get("alternate_id"),
-                "alternate_name": focal.get("alternate_name"),
-            }
-            office_entries.append(entry)
-            raw_office_ratings.append(office_rating)
-            if office_rating is not None:
-                office_project_ratings[office].append(office_rating)
-            if entry["focal_id"]:
-                person = focal_map.setdefault(entry["focal_id"], {
-                    "staff_id": entry["focal_id"],
-                    "name": entry["focal_name"] or "(removed staff)",
-                    "office": focal.get("focal_office") or office,
-                    "_ratings": [],
-                    "projects": [],
-                })
-                person["projects"].append({
-                    "pap_id": pap["id"],
-                    "pap_name": pap["name"],
-                    "office": office,
-                    "rating": entry["rating"],
-                    "activities_total": entry["activities_total"],
-                    "activities_rated": entry["activities_rated"],
-                    "activities_missing": entry["activities_missing"],
-                    "activities_pending": entry["activities_pending"],
-                })
-                if office_rating is not None:
-                    person["_ratings"].append(office_rating)
-        projects.append({
-            "pap_id": pap["id"],
-            "pap_name": pap["name"],
-            "rating": _r2(_mean(raw_office_ratings)),
-            "offices": office_entries,
-        })
-
-    office_summary = [
-        {
-            "office": o,
-            "rating": _r2(_mean(office_project_ratings[o])),
-            "projects_rated": len(office_project_ratings[o]),
-            "projects_total": len(projects),
-        }
-        for o in offices
-    ]
-
-    focal_persons = []
-    for person in focal_map.values():
-        ratings = person.pop("_ratings")
-        person["rating"] = _r2(_mean(ratings))
-        person["projects_rated"] = len(ratings)
-        focal_persons.append(person)
-    focal_persons.sort(key=lambda p: (p["office"], p["name"].lower()))
-
-    return {"offices": office_summary, "projects": projects, "focal_persons": focal_persons}
 
 def _ratings_released(db, year) -> bool:
     """Whether RSSO has released this PAP year's ratings to PSO accounts."""
@@ -2052,62 +1919,6 @@ def set_rating_release(year: int, body: RatingReleaseUpdate, request: Request, u
         raise server_error("Error saving the ratings setting", e)
     audit(db, "ratings.released" if body.released else "ratings.hidden", actor=user, target=str(year), request=request)
     return {"success": True, "year": year, "released": body.released, "released_years": _released_years(db)}
-
-@app.get("/api/ratings")
-def get_ratings(year: Optional[int] = None, user=Depends(verify_session), db: Session = Depends(get_db)):
-    """
-    Year-end ratings per province, per focal person and per project.
-    - SuperAdmin/RSSO: all provinces.
-    - PSO: their own province only.
-    """
-    today = datetime.now(MANILA_TZ).date()
-    year_info = _pap_years(db)
-    year = year or year_info["default_year"]
-
-    released_years = _released_years(db)
-    if user.portal_role in ("SuperAdmin", "RSSO"):
-        offices = list(PSO_OFFICES)
-        years = sorted(set(year_info["years"]) | {year}, reverse=True)
-    else:
-        # PSO accounts only see years RSSO has released.
-        if year not in released_years:
-            raise HTTPException(status_code=403, detail=f"Ratings for {year} haven't been released yet.")
-        offices = [user.office] if user.office in PSO_OFFICES else []
-        years = released_years
-
-    # Everything in a PAP counts toward the PAP's year, whatever the deadline dates.
-    paps = [dict(r._mapping) for r in db.execute(
-        text("SELECT id, name FROM paps WHERE year = :year"), {"year": year}
-    ).fetchall()]
-    activities = [dict(r._mapping) for r in db.execute(text("""
-        SELECT pm.id, pm.pap_id, pm.deadline FROM pap_monitoring pm
-        JOIN paps p ON p.id = pm.pap_id
-        WHERE p.year = :year
-    """), {"year": year}).fetchall()]
-    submissions = [dict(r._mapping) for r in db.execute(text("""
-        SELECT ps.pap_monitoring_id, ps.office, ps.actual_submission, ps.response_rate, ps.rating_quantity
-        FROM pap_submissions ps
-        JOIN pap_monitoring pm ON pm.id = ps.pap_monitoring_id
-        JOIN paps p ON p.id = pm.pap_id
-        WHERE p.year = :year
-    """), {"year": year}).fetchall()]
-    focal_rows = [dict(r._mapping) for r in db.execute(text("""
-        SELECT fp.pap_id, fp.office, fp.focal_id, fp.alternate_id,
-               f.name AS focal_name, f.office AS focal_office, a.name AS alternate_name
-        FROM pap_focal_persons fp
-        LEFT JOIN personnel f ON f.id = fp.focal_id
-        LEFT JOIN personnel a ON a.id = fp.alternate_id
-    """)).fetchall()]
-
-    result = compute_ratings(paps, activities, submissions, focal_rows, offices, today)
-    result.update({
-        "year": year,
-        "years": years,
-        "as_of": today.isoformat(),
-        "missing_activity_rating": MISSING_ACTIVITY_RATING,
-        "released": year in released_years,
-    })
-    return result
 
 # ─────────────────────────────────────────────
 # Stats Endpoint

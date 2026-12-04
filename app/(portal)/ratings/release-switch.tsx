@@ -6,8 +6,8 @@ import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { setRatingRelease } from "@/lib/monitoring-actions";
 
 /**
- * RSSO's switch for one year: show or hide that year's ratings from PSO accounts.
- * Hidden means PSO accounts don't see the PAP Ratings page or the rating columns
+ * RSSO's switch for one year, on the PAP Monitoring page: show or hide that year's
+ * ratings from PSO accounts. Hidden means PSO accounts don't see the rating columns
  * on PAP Monitoring for that year's PAPs.
  */
 export default function ReleaseSwitch({ year, released }: { year: number; released: boolean }) {
@@ -18,7 +18,7 @@ export default function ReleaseSwitch({ year, released }: { year: number; releas
   async function toggle() {
     const next = !released;
     const question = next
-      ? `Show the ${year} ratings to PSO accounts? Each province will see its own ratings on PAP Monitoring and PAP Ratings.`
+      ? `Show the ${year} ratings to PSO accounts? Each province will see the rating columns for its own PAPs on PAP Monitoring.`
       : `Hide the ${year} ratings from PSO accounts?`;
     if (!confirm(question)) return;
     setBusy(true);

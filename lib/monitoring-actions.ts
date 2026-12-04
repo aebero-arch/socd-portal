@@ -164,9 +164,8 @@ export async function setRatingRelease(
     });
     const data = await res.json();
     if (!res.ok) return { success: false, error: data.detail || "Failed to save the setting" };
-    revalidatePath("/ratings");
+    revalidatePath("/monitoring");
     revalidatePath("/monitoring/[papId]", "page");
-    revalidatePath("/", "layout");
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message };
@@ -236,7 +235,6 @@ export async function upsertSubmission(
     pso_remarks?: string | null;
     response_rate?: number | null;
     rsso_remarks?: string | null;
-    rating_quantity?: number | null;
   }
 ): Promise<{ success: boolean; error?: string }> {
   try {

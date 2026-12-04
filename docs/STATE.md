@@ -57,14 +57,10 @@ submitted:      on_time  (on or before the deadline)
   province tab's Actual Submission column.
 
 ### Activity rating (year-end)
-`backend/main.py` → `activity_rating`, `compute_ratings`
-
-- Rated: at least one of Quantity, Quality (from response rate) or Timeliness
-  (from the submission date) exists; the rating is their average.
-- Missing: no rating and the deadline has passed → counts as
-  `MISSING_ACTIVITY_RATING` (1.0).
-- Pending: no rating and not yet due → left out.
-- Rolls up: activity → project per province → province / focal person.
+Retired in Dec 2026 (Quantity / Quality / Timeliness). The stored Quantity
+ratings were erased: the API drops `pap_submissions.rating_quantity` on start
+(`retired_columns` in `backend/main.py`). Field Awards ratings replace them;
+until their criteria exist, the rating columns stay empty.
 
 ### Activity rating type
 `backend/main.py` → `_clean_rating_type`, `FA_CATEGORIES` · `lib/types.ts` → `FA_CATEGORIES`, `ratingTypeProblem`
@@ -88,12 +84,12 @@ submitted:      on_time  (on or before the deadline)
 hidden (default, no row) ──RSSO switch──► released ──RSSO switch──► hidden
 ```
 
-- Hidden: PSO accounts get 403 from `/api/ratings` for that year, and
-  `rating_quantity` comes back empty in `/api/submissions` for that year's PAPs.
-- Released: PSO accounts see PAP Ratings (their province only) and the rating
-  columns on PAP Monitoring.
-- The PAP Ratings sidebar item shows for a PSO account while at least one year
-  is released.
+- Set with the switch on PAP Monitoring (SuperAdmin/RSSO).
+- Released: PSO accounts see the rating columns on PAP Monitoring for that
+  year's PAPs. Hidden: they don't.
+- The PAP Ratings module is hidden for everyone (`access: "hidden"` in
+  `lib/nav.ts`) until the Field Awards ratings are built; it will follow this
+  switch again then.
 
 ### Focal persons (per PAP, per province)
 `backend/main.py` → `set_pap_focal_persons`

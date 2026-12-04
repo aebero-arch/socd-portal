@@ -1,4 +1,6 @@
 import { getPapsOverview, getAllFocalAssignments, getMyProfile } from "@/lib/monitoring-actions";
+import { getReleasedYears } from "@/lib/rating-release";
+import ReleaseSwitch from "../ratings/release-switch";
 import PageHeader from "@/components/page-header";
 import { pickYear } from "@/lib/types";
 import YearSelect from "@/components/year-select";
@@ -19,11 +21,13 @@ export default async function MonitoringPage({ searchParams }: Props) {
   const { year: yearParam } = await searchParams;
   // One request returns the year info and that year's PAPs.
   const requested = yearParam && /^\d{4}$/.test(yearParam) ? Number(yearParam) : undefined;
-  const [overview, focal, profile] = await Promise.all([
+  const [overview, focal, profile, releasedYears] = await Promise.all([
     getPapsOverview(requested),
     getAllFocalAssignments(),
     getMyProfile(),
+    getReleasedYears(),
   ]);
+  const canRelease = profile?.portal_role === "RSSO" || profile?.portal_role === "SuperAdmin";
   const yearInfo = overview;
   const year = pickYear(yearParam, overview.year);
   const paps = overview.paps;
@@ -33,11 +37,14 @@ export default async function MonitoringPage({ searchParams }: Props) {
       <PageHeader
         title={`${year} PAP Monitoring`}
         actions={
-          <YearSelect
-            years={[...yearInfo.years, yearInfo.current_year]}
-            value={year}
-            basePath="/monitoring"
-          />
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            {canRelease && <ReleaseSwitch year={year} released={releasedYears.includes(year)} />}
+            <YearSelect
+              years={[...yearInfo.years, yearInfo.current_year]}
+              value={year}
+              basePath="/monitoring"
+            />
+          </div>
         }
       />
 

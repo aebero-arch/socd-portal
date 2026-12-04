@@ -133,7 +133,6 @@ export type PapSubmission = {
   pso_remarks: string | null;
   response_rate: number | null;
   rsso_remarks: string | null;
-  rating_quantity: number | null;
   created_at: string;
 };
 
@@ -152,64 +151,6 @@ export type StaffOption = {
   name: string;
   office: string;
   role: string;
-};
-
-export type RatingCounts = {
-  activities_total: number;
-  activities_rated: number;
-  activities_missing: number;
-  activities_pending: number;
-};
-
-export type ProjectOfficeRating = RatingCounts & {
-  office: string;
-  rating: number | null;
-  focal_id: string | null;
-  focal_name: string | null;
-  alternate_id: string | null;
-  alternate_name: string | null;
-};
-
-export type ProjectRating = {
-  pap_id: string;
-  pap_name: string;
-  rating: number | null;
-  offices: ProjectOfficeRating[];
-};
-
-export type OfficeRating = {
-  office: string;
-  rating: number | null;
-  projects_rated: number;
-  projects_total: number;
-};
-
-export type FocalProjectRating = RatingCounts & {
-  pap_id: string;
-  pap_name: string;
-  office: string;
-  rating: number | null;
-};
-
-export type FocalPersonRating = {
-  staff_id: string;
-  name: string;
-  office: string;
-  rating: number | null;
-  projects_rated: number;
-  projects: FocalProjectRating[];
-};
-
-export type RatingsReport = {
-  year: number;
-  years: number[];
-  as_of: string;
-  missing_activity_rating: number;
-  /** Whether PSO accounts can see this year's ratings. */
-  released: boolean;
-  offices: OfficeRating[];
-  projects: ProjectRating[];
-  focal_persons: FocalPersonRating[];
 };
 
 // ── Comms & Announcements ─────────────────────────────────────────────────────

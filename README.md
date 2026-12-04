@@ -16,12 +16,12 @@ Projects), year-end ratings, trainings, leave schedule and division links.
 |---|---|
 | 00 Dashboard | Latest announcements, plus staff count, pending leave requests, activities no province has submitted yet, and upcoming trainings. PSO accounts see their own province's staff count and PAP progress instead. |
 | 01 Personnel Directory | Staff list for the whole region with office, role and status, filterable by office and exportable to CSV. SuperAdmin adds, edits and imports staff (CSV or Excel). |
-| 02 PAP Monitoring | One year at a time (year dropdown), with PAPs grouped by Service. Each PAP card lists its focal person per province (a PSO account sees its own province only). Each PAP has a tab per province where the province records submissions, RSSO records ratings, and the province's focal person and alternate are shown; RSSO can set them for any province and a PSO account for its own. |
+| 02 PAP Monitoring | One year at a time (year dropdown), with PAPs grouped by Service. Each PAP card lists its focal person per province (a PSO account sees its own province only). Each PAP has a tab per province where the province records submissions and the province's focal person and alternate are shown; RSSO can set them for any province and a PSO account for its own. RSSO also gets the switch that shows or hides the year's ratings from PSO accounts. |
 | 04 Trainings | Upcoming and past trainings, sign-ups, materials links and attendance. |
 | 05 Leave Schedule | Leave requests and approvals. A person's status follows their approved leaves, by date. |
 | 06 Comms & Announcements | Announcements for everyone or for selected offices, with optional link and pinning. SuperAdmin and RSSO post, edit and delete; everyone else sees the ones meant for them. The latest three show on the Dashboard. |
 | 07 Links & Resources | Division links by category. |
-| 08 PAP Ratings | Year-end ratings per province, per focal person and per project for a chosen year, with Excel export. RSSO decides per year whether PSO accounts can see the ratings (see below). |
+| 08 PAP Ratings | Hidden while the Field Awards ratings are built (see Ratings below). |
 | PAP Configuration | SuperAdmin and RSSO only, one year at a time: create PAPs, set their Service, add activities (or import them from Excel), choose what each activity is rated for, assign focal persons per province, and copy a year's PAPs into the next. |
 
 ### What each activity is rated for
@@ -33,7 +33,7 @@ and edit activity forms, or in the Excel import (columns *IPCR*, *Field
 Awards* and *Field Awards Category*, each Yes/No except the category). The
 categories live in `FA_CATEGORIES` in `backend/main.py` and `lib/types.ts`;
 keep the two lists the same. The rating criteria for each type are still to
-come, so for now ratings are calculated as described below for every activity.
+come.
 
 ### Importing activities from Excel
 
@@ -47,12 +47,11 @@ come, so for now ratings are calculated as described below for every activity.
 
 ### Showing ratings to provinces
 
-PSO accounts don't see ratings until RSSO releases them. On PAP Ratings, the
-switch next to the year title shows or hides that year's ratings from PSO
-accounts. While a year is released, PSO accounts see PAP Ratings in the
-sidebar (for their own province) and the rating columns on that year's PAPs in
-PAP Monitoring. While it is hidden, the API leaves the ratings out of what it
-sends PSO accounts, so they can't be read some other way.
+PSO accounts don't see ratings until RSSO releases them. On PAP Monitoring, the
+switch next to the year dropdown shows or hides that year's ratings from PSO
+accounts. While a year is released, PSO accounts see the rating columns on that
+year's PAPs. When the Field Awards ratings and the PAP Ratings page return, the
+same switch will control them.
 
 ### Years
 
@@ -75,33 +74,26 @@ years were added were given the year they were created.
 | Role | Who | Can do |
 |---|---|---|
 | SuperAdmin | Division administrator | Everything. |
-| RSSO | Regional office staff | Manage staff, PAPs, focal persons, trainings and links; enter ratings for every province; release each year's ratings to provinces. |
-| PSO | Provincial office staff | See only Dashboard (their province's staff count and PAP progress), Personnel Directory (whole region, read-only), PAP Monitoring (their province, including setting its focal persons) and Comms & Announcements, plus PAP Ratings for their province once RSSO releases a year. Opening any other module's page sends them back to the Dashboard. |
+| RSSO | Regional office staff | Manage staff, PAPs, focal persons, trainings and links; release each year's ratings to provinces. |
+| PSO | Provincial office staff | See only Dashboard (their province's staff count and PAP progress), Personnel Directory (whole region, read-only), PAP Monitoring (their province, including setting its focal persons) and Comms & Announcements. Opening any other module's page sends them back to the Dashboard. |
 
 New staff can sign in with Google if their directory email is a Google
 account. Password sign-in only works for accounts that have a password set.
 
-### How ratings are calculated
+### Ratings
 
-The 08 PAP Ratings module uses the same formulas as the province tab in
-monitoring:
+The old ratings (Quantity entered by RSSO, Quality from the response rate,
+Timeliness from the submission date) were retired in December 2026, and the
+Quantity ratings stored until then were erased. Field Awards ratings come next;
+IPCR ratings follow in a later release.
 
-- **Quantity:** entered by RSSO.
-- **Quality:** from the response rate. 95% or more gives 5, 90% or more gives
-  4, 80% or more gives 3, and anything lower gives 2.
-- **Timeliness:** submitted on or before the deadline gives 5; late gives 3.
-- **Activity rating:** the average of whichever of the three are filled in.
+Until the Field Awards criteria are added:
 
-Ratings for a year cover that year's PAPs, whatever their deadline dates (so
-a Q4 report due in January still counts toward the PAP's year). If an
-activity's deadline has passed and nothing is filled in, the activity counts as **1.0**. To change this, edit
-`MISSING_ACTIVITY_RATING` in `backend/main.py`. Activities not yet due are
-left out.
-
-A project's rating for a province is the average of its activity ratings. A
-province's final rating is the average of its project ratings, and so is a
-focal person's (alternates are not credited). A project's rating across all
-provinces is the average of its province ratings.
+- The PAP Ratings module is hidden from the sidebar.
+- A province tab in PAP Monitoring shows a **Field Awards Rating** column
+  (and an **IPCR Rating** column when its switch is on) with a note that
+  ratings are under construction. Cells show "—" for activities rated for that
+  type and "N/A" for the rest.
 
 ## Run it on your computer
 
