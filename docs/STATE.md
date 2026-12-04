@@ -66,6 +66,41 @@ submitted:      on_time  (on or before the deadline)
 - Pending: no rating and not yet due → left out.
 - Rolls up: activity → project per province → province / focal person.
 
+### Activity rating type
+`backend/main.py` → `_clean_rating_type`, `FA_CATEGORIES` · `lib/types.ts` → `FA_CATEGORIES`, `ratingTypeProblem`
+
+| `rate_ipcr` | `rate_field_awards` | `fa_category` | Meaning |
+|---|---|---|---|
+| false | false | null | Rating not set |
+| true | false | null | IPCR only |
+| false | true | one category | Field Awards only |
+| true | true | one category | Both |
+
+- Field Awards without a category is refused (400). Turning Field Awards off
+  clears the category.
+- Set by RSSO/SuperAdmin on the activity forms, the per-PAP import and the
+  whole-year import; copied with the activity to the next year.
+
+### Ratings visible to PSO (per year)
+`backend/main.py` → `rating_release` table, `_ratings_released`, `set_rating_release` · `lib/nav.ts` → `canOpen("ratings")`
+
+```
+hidden (default, no row) ──RSSO switch──► released ──RSSO switch──► hidden
+```
+
+- Hidden: PSO accounts get 403 from `/api/ratings` for that year, and
+  `rating_quantity` comes back empty in `/api/submissions` for that year's PAPs.
+- Released: PSO accounts see PAP Ratings (their province only) and the rating
+  columns on PAP Monitoring.
+- The PAP Ratings sidebar item shows for a PSO account while at least one year
+  is released.
+
+### Focal persons (per PAP, per province)
+`backend/main.py` → `set_pap_focal_persons`
+
+- SuperAdmin/RSSO set any province; a PSO account sets only its own.
+- Focal and alternate must be different people from that province.
+
 ### PAP year
 `backend/main.py` → `_pap_years`
 

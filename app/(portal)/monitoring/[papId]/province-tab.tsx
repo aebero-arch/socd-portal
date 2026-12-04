@@ -10,6 +10,7 @@ import type { Pap, PapActivity, PapSubmission, PortalRole } from "@/lib/types";
 import { upsertSubmission, getActivities, getSubmissions } from "@/lib/monitoring-actions";
 import ResponseRateCalculator from "./response-rate-calculator";
 import { Dialog, DialogActions, FormError } from "@/components/dialog";
+import { RatingTypeBadges } from "@/components/rating-type";
 import { useSaveStatus } from "@/lib/form-status";
 
 const MONTHS = [
@@ -367,6 +368,8 @@ interface Props {
   activities: PapActivity[];
   submissions: PapSubmission[];
   userRole: PortalRole | null;
+  /** RSSO always; PSO once RSSO releases this PAP year's ratings. */
+  showRatings: boolean;
   onActivitiesChange: (acts: PapActivity[]) => void;
   onSubmissionsChange: (subs: PapSubmission[]) => void;
 }
@@ -377,6 +380,7 @@ export default function ProvinceTab({
   activities,
   submissions,
   userRole,
+  showRatings,
   onActivitiesChange,
   onSubmissionsChange,
 }: Props) {
@@ -437,8 +441,8 @@ export default function ProvinceTab({
     "Period", "Output / Deliverable", "Deadline",
     "Actual Submission", "RSSO Remarks", "PSO Remarks", "Response Rate (%)"
   ];
-  const rssoHeaders = ["Rating — Qty", "Rating — Quality", "Rating — Timeliness", "Avg Rating"];
-  const headers = isRSSO ? [...baseHeaders, ...rssoHeaders, ""] : [...baseHeaders, ""];
+  const ratingHeaders = ["Rating — Qty", "Rating — Quality", "Rating — Timeliness", "Avg Rating"];
+  const headers = showRatings ? [...baseHeaders, ...ratingHeaders, ""] : [...baseHeaders, ""];
 
   const hierarchicalGroups = groupActivitiesHierarchical(displayed);
 
@@ -553,6 +557,9 @@ export default function ProvinceTab({
                           {/* Deliverable */}
                           <td className="px-3 py-3 max-w-[260px]">
                             <span className="text-xs text-ink leading-snug line-clamp-3 font-body">{act.output_deliverable}</span>
+                            <span className="mt-1 flex flex-wrap gap-1">
+                              <RatingTypeBadges value={act} showUnset={isRSSO} />
+                            </span>
                           </td>
 
                           {/* Deadline */}
@@ -602,8 +609,8 @@ export default function ProvinceTab({
                               : <span className="text-[10px] text-ink-400/30 font-mono">N/A</span>}
                           </td>
 
-                          {/* Ratings (RSSO) */}
-                          {isRSSO && (
+                          {/* Ratings: RSSO always, PSO once released */}
+                          {showRatings && (
                             <>
                               <td className="px-3 py-3"><RatingBadge value={sub?.rating_quantity ?? null} /></td>
                               <td className="px-3 py-3"><RatingBadge value={qualityRating} /></td>

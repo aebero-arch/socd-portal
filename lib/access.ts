@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getMe } from "@/lib/me";
 import { canOpen, moduleFor } from "@/lib/nav";
+import { getReleasedYears } from "@/lib/rating-release";
 
 /**
  * Call first in a module's page. Accounts that can't open the module (see
@@ -15,5 +16,8 @@ export async function requireAccess(href: string): Promise<void> {
     if (access === "admin" || access === "superadmin") redirect("/");
     return;
   }
-  if (!canOpen(access, me.portal_role ?? null)) redirect("/");
+  const role = me.portal_role ?? null;
+  // Only PSO accounts depend on released ratings, so only they need the extra lookup.
+  const ratingsReleased = access === "ratings" && role === "PSO" ? (await getReleasedYears()).length > 0 : false;
+  if (!canOpen(access, role, ratingsReleased)) redirect("/");
 }

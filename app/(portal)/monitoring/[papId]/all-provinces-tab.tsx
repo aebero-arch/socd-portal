@@ -3,7 +3,7 @@
 import { Fragment } from "react";
 import { DELIVERABLE_LABEL, deliverableState, todayInManila, type DeliverableState } from "@/lib/deliverable";
 import { PSO_OFFICES } from "@/lib/types";
-import type { PapActivity, PapSubmission } from "@/lib/types";
+import type { FocalAssignment, PapActivity, PapSubmission } from "@/lib/types";
 import { CheckCircle2, Clock, MinusCircle, CalendarDays } from "lucide-react";
 
 const MONTHS = [
@@ -165,6 +165,7 @@ function groupActivitiesHierarchical(acts: PapActivity[]): CategoryGroup[] {
 interface Props {
   activities: PapActivity[];
   submissions: PapSubmission[];
+  focal: FocalAssignment[];
   onSelectProvince: (office: string) => void;
 }
 
@@ -209,7 +210,7 @@ function StatusChip({
   );
 }
 
-export default function AllProvincesTab({ activities, submissions, onSelectProvince }: Props) {
+export default function AllProvincesTab({ activities, submissions, focal, onSelectProvince }: Props) {
   const today = todayInManila();
   const subMap = new Map<string, PapSubmission>();
   for (const s of submissions) {
@@ -243,14 +244,25 @@ export default function AllProvincesTab({ activities, submissions, onSelectProvi
             <th className="px-3 py-3 text-left font-mono text-[10px] uppercase tracking-wider text-ink-400 whitespace-nowrap">
               Deadline
             </th>
-            {PSO_OFFICES.map((office) => (
-              <th
-                key={office}
-                className="px-3 py-3 text-center font-mono text-[10px] uppercase tracking-wider text-ink-400 whitespace-nowrap"
-              >
-                {PROVINCE_SHORT[office] ?? office}
-              </th>
-            ))}
+            {PSO_OFFICES.map((office) => {
+              const a = focal.find((f) => f.office === office);
+              return (
+                <th
+                  key={office}
+                  className="px-3 py-3 text-center align-top font-mono text-[10px] uppercase tracking-wider text-ink-400 whitespace-nowrap"
+                >
+                  <span title={office}>{PROVINCE_SHORT[office] ?? office}</span>
+                  <span
+                    className={`block mt-0.5 max-w-[120px] mx-auto truncate normal-case tracking-normal font-body text-[10px] ${
+                      a?.focal_name ? "text-ink-700" : "text-amber-700"
+                    }`}
+                    title={a?.focal_name ? `Focal: ${a.focal_name}${a.alternate_name ? ` · Alternate: ${a.alternate_name}` : ""}` : "No focal person yet"}
+                  >
+                    {a?.focal_name ?? "No focal yet"}
+                  </span>
+                </th>
+              );
+            })}
           </tr>
         </thead>
         {hierarchicalGroups.map((cat) => (

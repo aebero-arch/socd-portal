@@ -8,8 +8,9 @@ import {
   Calendar, Edit2, CalendarDays, Check,
   FileSpreadsheet, Upload, Download, UserCheck, Copy,
 } from "lucide-react";
-import type { Pap, PortalRole, ActivityType, PapActivity, FocalAssignment, StaffOption } from "@/lib/types";
-import { PSO_OFFICES, PAP_SERVICES } from "@/lib/types";
+import type { Pap, PortalRole, ActivityType, PapActivity, FocalAssignment, StaffOption, RatingType } from "@/lib/types";
+import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, ratingTypeProblem } from "@/lib/types";
+import { RatingTypePicker, RatingTypeBadges } from "@/components/rating-type";
 import FocalPersonsModal from "./focal-persons-modal";
 import CopyPapsDialog from "./copy-paps-dialog";
 import { Dialog, DialogActions, FormError } from "@/components/dialog";
@@ -23,105 +24,88 @@ import {
   updateActivity,
   deleteActivity,
   getPapsForYear,
+  importActivitiesForYear,
+  getPapConfigOverview,
 } from "./actions";
 import type { PapWithDetails, ActivityTemplateItem } from "./actions";
 
-export function downloadActivityTemplate() {
-  const headers = [
-    "Activity Frequency",
-    "Month",
-    "Quarter",
-    "Output / Deliverable",
-    "Deadline",
-    "Requires Response Rate",
-  ];
+/** Column headers of the activity import. The whole-year file starts with a "PAP" column. */
+const TEMPLATE_HEADERS = [
+  "Activity Frequency",
+  "Month",
+  "Quarter",
+  "Output / Deliverable",
+  "Deadline",
+  "Requires Response Rate",
+  "IPCR",
+  "Field Awards",
+  "Field Awards Category",
+];
+
+/**
+ * Downloads the activity import template. Without options it is the per-PAP file;
+ * with a year it is the whole-year file: a "PAP" column first, plus a PAPs sheet
+ * listing that year's PAP names to copy from.
+ */
+export function downloadActivityTemplate(options?: { year: number; papNames: string[] }) {
+  const forYear = !!options;
+  const headers = forYear ? ["PAP", ...TEMPLATE_HEADERS] : TEMPLATE_HEADERS;
 
   // Blank template: only headers, no pre-filled sample rows
   const ws = XLSX.utils.aoa_to_sheet([headers]);
   ws["!cols"] = [
-    { wch: 22 },
-    { wch: 18 },
-    { wch: 18 },
-    { wch: 50 },
-    { wch: 18 },
-    { wch: 26 },
+    ...(forYear ? [{ wch: 40 }] : []),
+    { wch: 20 }, { wch: 14 }, { wch: 10 }, { wch: 50 }, { wch: 14 }, { wch: 24 },
+    { wch: 8 }, { wch: 14 }, { wch: 22 },
   ];
-
-  // Make header row bold on Activities Template
-  headers.forEach((_, idx) => {
-    const cellRef = XLSX.utils.encode_cell({ r: 0, c: idx });
-    if (ws[cellRef]) {
-      ws[cellRef].s = {
-        font: { bold: true, sz: 11 },
-        alignment: { vertical: "center", horizontal: "left" },
-      };
-    }
-  });
 
   const instructionHeaders = ["Column / Field", "Required?", "Accepted Values", "Notes / Instructions"];
   const instructionRows = [
-    [
-      "Activity Frequency",
-      "Yes",
-      "Monthly, Quarterly, or One-Time",
-      "Select cadence for this deliverable",
-    ],
+    ...(forYear
+      ? [[
+          "PAP",
+          "Yes",
+          "The PAP's name, exactly as on the PAPs sheet",
+          `Each row is added to the ${options!.year} PAP with this name. Add new PAPs in the portal first.`,
+        ]]
+      : []),
+    ["Activity Frequency", "Yes", "Monthly, Quarterly, or One-Time", "How often this deliverable is due"],
     [
       "Month",
       "If Monthly",
       "January, February, March, April, May, June, July, August, September, October, November, December",
-      "Specify which month the activity belongs to (e.g. March)",
+      "Which month the activity belongs to (e.g. March)",
     ],
+    ["Quarter", "If Quarterly", "Q1, Q2, Q3, Q4", "Which quarter (e.g. Q1 or First Quarter)"],
+    ["Output / Deliverable", "Yes", "Text (e.g. Weekly Status Report - 1st Week)", "The full description or title of the deliverable"],
+    ["Deadline", "Yes", "YYYY-MM-DD (e.g. 2026-03-15) or a normal Excel date", "Target submission date"],
+    ["Requires Response Rate", "No", "Yes or No", "Yes if provinces must enter a response rate (%)"],
+    ["IPCR", "No", "Yes or No", "Yes if this activity counts toward the IPCR rating"],
+    ["Field Awards", "No", "Yes or No", "Yes if this activity counts toward the Field Awards rating"],
     [
-      "Quarter",
-      "If Quarterly",
-      "Q1, Q2, Q3, Q4",
-      "Specify which quarter (e.g. Q1 or First Quarter)",
-    ],
-    [
-      "Output / Deliverable",
-      "Yes",
-      "Text (e.g. Weekly Status Report - 1st Week)",
-      "The full description or title of the deliverable",
-    ],
-    [
-      "Deadline",
-      "Yes",
-      "YYYY-MM-DD (e.g. 2026-03-15) or standard date",
-      "Target submission deadline date",
-    ],
-    [
-      "Requires Response Rate",
-      "No",
-      "Yes or No (or TRUE / FALSE)",
-      "Set to 'Yes' if provinces must submit a response rate (%)",
+      "Field Awards Category",
+      "If Field Awards is Yes",
+      FA_CATEGORIES.join(", "),
+      "Exactly one category. Leave blank when Field Awards is No.",
     ],
   ];
 
   const wsInst = XLSX.utils.aoa_to_sheet([instructionHeaders, ...instructionRows]);
-  wsInst["!cols"] = [
-    { wch: 26 },
-    { wch: 16 },
-    { wch: 60 },
-    { wch: 48 },
-  ];
-
-  // Make header row bold on Instructions sheet
-  instructionHeaders.forEach((_, idx) => {
-    const cellRef = XLSX.utils.encode_cell({ r: 0, c: idx });
-    if (wsInst[cellRef]) {
-      wsInst[cellRef].s = {
-        font: { bold: true, sz: 11 },
-        alignment: { vertical: "center", horizontal: "left" },
-      };
-    }
-  });
+  wsInst["!cols"] = [{ wch: 26 }, { wch: 22 }, { wch: 60 }, { wch: 60 }];
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Activities Template");
   XLSX.utils.book_append_sheet(wb, wsInst, "Instructions");
+  if (forYear) {
+    const wsPaps = XLSX.utils.aoa_to_sheet([["PAP names for " + options!.year], ...options!.papNames.map((n) => [n])]);
+    wsPaps["!cols"] = [{ wch: 60 }];
+    XLSX.utils.book_append_sheet(wb, wsPaps, "PAPs");
+  }
 
-  XLSX.writeFile(wb, "PAP_Activities_Import_Template.xlsx");
+  XLSX.writeFile(
+    wb,
+    forYear ? `PAP_Activities_${options!.year}_Import_Template.xlsx` : "PAP_Activities_Import_Template.xlsx"
+  );
 }
 
 function parseExcelDate(val: any): string {
@@ -287,6 +271,19 @@ function BuilderActivityRow({
           </button>
         </div>
       </div>
+
+      <RatingTypePicker
+        value={{
+          rate_ipcr: !!item.rate_ipcr,
+          rate_field_awards: !!item.rate_field_awards,
+          fa_category: item.fa_category ?? null,
+        }}
+        onChange={(next) => {
+          onChange("rate_ipcr", next.rate_ipcr);
+          onChange("rate_field_awards", next.rate_field_awards);
+          onChange("fa_category", next.fa_category);
+        }}
+      />
     </div>
   );
 }
@@ -418,6 +415,11 @@ function AddPapModal({
       return fail(`Deliverable #${incompleteIdx + 1}${periodLabel} is missing a description or deadline.`);
     }
 
+    const noCategoryIdx = activeOutputs.findIndex((o) => ratingTypeProblem(o));
+    if (noCategoryIdx >= 0) {
+      return fail(`Deliverable #${noCategoryIdx + 1} is rated for Field Awards but has no category.`);
+    }
+
     if (!service) {
       return fail("Please choose the Service this PAP belongs to.");
     }
@@ -439,6 +441,9 @@ function AddPapModal({
             output_deliverable: o.output_deliverable,
             deadline: o.deadline,
             response_rate_fillable: o.response_rate_fillable,
+            rate_ipcr: !!o.rate_ipcr,
+            rate_field_awards: !!o.rate_field_awards,
+            fa_category: o.fa_category ?? null,
             created_at: new Date().toISOString(),
           })),
         });
@@ -752,11 +757,18 @@ function AddActivityToPapModal({
   const [deliverable, setDeliverable] = useState("");
   const [deadline, setDeadline] = useState("");
   const [responseRateFillable, setResponseRateFillable] = useState(false);
+  const [ratingType, setRatingType] = useState<RatingType>({
+    rate_ipcr: false,
+    rate_field_awards: false,
+    fa_category: null,
+  });
 
-  const { busy: loading, error, run } = useSaveStatus();
+  const { busy: loading, error, run, fail } = useSaveStatus();
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    const problem = ratingTypeProblem(ratingType);
+    if (problem) return fail(problem);
     const res = await run(() => addActivityToPap({
       pap_id: pap.id,
       activity_type: activityType,
@@ -765,6 +777,7 @@ function AddActivityToPapModal({
       output_deliverable: deliverable.trim(),
       deadline,
       response_rate_fillable: responseRateFillable,
+      ...ratingType,
     }), "Failed to add activity.");
     if (res?.data) onSuccess(res.data);
   }
@@ -861,6 +874,8 @@ function AddActivityToPapModal({
           </div>
         </label>
       </div>
+
+      <RatingTypePicker value={ratingType} onChange={setRatingType} disabled={loading} />
       <FormError message={error} />
     </Dialog>
   );
@@ -882,11 +897,18 @@ function EditActivityModal({
   const [deliverable, setDeliverable] = useState(activity.output_deliverable);
   const [deadline, setDeadline] = useState(activity.deadline);
   const [responseRateFillable, setResponseRateFillable] = useState(activity.response_rate_fillable);
+  const [ratingType, setRatingType] = useState<RatingType>({
+    rate_ipcr: !!activity.rate_ipcr,
+    rate_field_awards: !!activity.rate_field_awards,
+    fa_category: activity.fa_category ?? null,
+  });
 
-  const { busy: loading, error, run } = useSaveStatus();
+  const { busy: loading, error, run, fail } = useSaveStatus();
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    const problem = ratingTypeProblem(ratingType);
+    if (problem) return fail(problem);
     const res = await run(() => updateActivity(activity.id, {
       activity_type: activityType,
       month: activityType === "monthly" ? month : null,
@@ -894,6 +916,7 @@ function EditActivityModal({
       output_deliverable: deliverable.trim(),
       deadline,
       response_rate_fillable: responseRateFillable,
+      ...ratingType,
     }), "Failed to update activity.");
     if (res) {
         onSuccess({
@@ -904,6 +927,7 @@ function EditActivityModal({
           output_deliverable: deliverable.trim(),
           deadline,
           response_rate_fillable: responseRateFillable,
+          ...ratingType,
         });
     }
   }
@@ -994,6 +1018,8 @@ function EditActivityModal({
           </div>
         </label>
       </div>
+
+      <RatingTypePicker value={ratingType} onChange={setRatingType} disabled={loading} />
       <FormError message={error} />
     </Dialog>
   );
@@ -1087,7 +1113,8 @@ function EditPapModal({
 }
 
 // ── Import Activities Modal ──────────────────────────────────────────────────
-interface ParsedActivityItem {
+interface ParsedActivityItem extends RatingType {
+  pap_name: string;
   activity_type: ActivityType;
   quarter: string | null;
   month: string | null;
@@ -1098,6 +1125,90 @@ interface ParsedActivityItem {
   errors: string[];
 }
 
+/** Same PAP-name matching as the API: ignores case and extra spaces. */
+function papKey(name: string) {
+  return name.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+}
+
+function isYes(value: unknown) {
+  return ["yes", "true", "1", "y"].includes(String(value ?? "").trim().toLowerCase());
+}
+
+/** Reads one spreadsheet row. With papKeys, the row must name one of those PAPs. */
+function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): ParsedActivityItem {
+  const getVal = (keys: string[]): unknown => {
+    for (const k of keys) {
+      const foundKey = Object.keys(row).find((rk) => rk.trim().toLowerCase() === k.toLowerCase());
+      if (foundKey && row[foundKey] !== undefined && row[foundKey] !== null && String(row[foundKey]).trim() !== "") {
+        return row[foundKey];
+      }
+    }
+    return "";
+  };
+
+  const rawPap = String(getVal(["PAP", "PAP Name", "Project", "Program"])).trim();
+  const rawFreq = String(getVal(["Activity Frequency", "Frequency", "Type", "Activity Type"])).trim().toLowerCase();
+  const rawMonth = String(getVal(["Month", "Month Name", "Period Month"])).trim();
+  const rawQuarter = String(getVal(["Quarter", "Quarter Name", "Period Quarter"])).trim();
+  const rawOutput = String(getVal(["Output / Deliverable", "Output/Deliverable", "Deliverable", "Output", "Activity", "Activity Name", "Title"])).trim();
+  const rawDeadline = getVal(["Deadline", "Deadline Date", "Due Date", "Due"]);
+  const rawResp = getVal(["Requires Response Rate", "Response Rate", "Response Rate Required", "Response Rate (Yes/No)", "Response Rate (%)"]);
+  const rawIpcr = getVal(["IPCR", "For IPCR", "IPCR Rating"]);
+  const rawFa = getVal(["Field Awards", "For Field Awards", "Field Awards Rating", "FA"]);
+  const rawCategory = String(getVal(["Field Awards Category", "FA Category", "Category"])).trim();
+
+  const parsedDeadline = parseExcelDate(rawDeadline);
+
+  let activityType: ActivityType = "monthly";
+  let month: string | null = null;
+  let quarter: string | null = null;
+
+  if (rawFreq.includes("quarter") || (!rawFreq && rawQuarter)) {
+    activityType = "quarterly";
+    const qUpper = rawQuarter.toUpperCase();
+    if (qUpper.includes("1") || qUpper === "Q1") quarter = "Q1";
+    else if (qUpper.includes("2") || qUpper === "Q2") quarter = "Q2";
+    else if (qUpper.includes("3") || qUpper === "Q3") quarter = "Q3";
+    else if (qUpper.includes("4") || qUpper === "Q4") quarter = "Q4";
+    else quarter = rawQuarter || "Q1";
+  } else if (rawFreq.includes("one") || rawFreq.includes("time") || (!rawFreq && !rawMonth && !rawQuarter)) {
+    activityType = "one-time";
+  } else {
+    activityType = "monthly";
+    const matchedMonth = MONTHS.find((m) => m.toLowerCase() === rawMonth.toLowerCase());
+    month = matchedMonth || rawMonth || (parsedDeadline && parsedDeadline.includes("-") ? MONTHS[parseInt(parsedDeadline.split("-")[1], 10) - 1] : "January");
+  }
+
+  const rateFieldAwards = isYes(rawFa) || (!rawFa && !!rawCategory);
+  const category = rateFieldAwards ? matchFaCategory(rawCategory) : null;
+
+  const errs: string[] = [];
+  if (papKeys) {
+    if (!rawPap) errs.push("Missing PAP");
+    else if (!papKeys.has(papKey(rawPap))) errs.push(`No PAP named "${rawPap}" this year`);
+  }
+  if (!rawOutput) errs.push("Missing deliverable");
+  if (!parsedDeadline || !/^\d{4}-\d{2}-\d{2}$/.test(parsedDeadline)) errs.push("Invalid deadline");
+  if (rateFieldAwards && !category) {
+    errs.push(rawCategory ? `Unknown Field Awards category "${rawCategory}"` : "Missing Field Awards category");
+  }
+
+  return {
+    pap_name: rawPap,
+    activity_type: activityType,
+    quarter,
+    month,
+    output_deliverable: rawOutput,
+    deadline: parsedDeadline,
+    response_rate_fillable: isYes(rawResp),
+    rate_ipcr: isYes(rawIpcr),
+    rate_field_awards: rateFieldAwards,
+    fa_category: category,
+    isValid: errs.length === 0,
+    errors: errs,
+  };
+}
+
 /** The activity import: empty → reading → ready(items) → importing → (closes) | failed(message). */
 type ImportStep =
   | { step: "empty" }
@@ -1106,17 +1217,23 @@ type ImportStep =
   | { step: "importing"; file: File; items: ParsedActivityItem[] }
   | { step: "failed"; file: File; items: ParsedActivityItem[]; message: string };
 
+/** Where the import goes: one PAP, or the whole year with a PAP named on each row. */
+type ImportTarget = { kind: "pap"; pap: PapWithDetails } | { kind: "year"; year: number; papNames: string[] };
+
 function ImportActivitiesModal({
-  pap,
+  target,
   onClose,
-  onSuccess,
+  onPapImported,
+  onYearImported,
 }: {
-  pap: PapWithDetails;
+  target: ImportTarget;
   onClose: () => void;
-  onSuccess: (newActivities: PapActivity[]) => void;
+  onPapImported?: (newActivities: PapActivity[]) => void;
+  onYearImported?: (count: number, papCount: number) => void;
 }) {
   const [state, setState] = useState<ImportStep>({ step: "empty" });
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const forYear = target.kind === "year";
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const selected = e.target.files?.[0];
@@ -1132,75 +1249,19 @@ function ImportActivitiesModal({
         const ws = wb.Sheets[sheetName];
         if (!ws) throw new Error("No readable worksheet found in the Excel file.");
 
-        const rawRows: any[] = XLSX.utils.sheet_to_json(ws, { defval: "" });
+        const rawRows: Record<string, unknown>[] = XLSX.utils.sheet_to_json(ws, { defval: "" });
         if (rawRows.length === 0) {
           throw new Error("The worksheet appears to be empty. Please fill in the template with activities.");
         }
 
-        const items: ParsedActivityItem[] = rawRows.map((row) => {
-          const getVal = (keys: string[]) => {
-            for (const k of keys) {
-              const foundKey = Object.keys(row).find(
-                (rk) => rk.trim().toLowerCase() === k.toLowerCase()
-              );
-              if (foundKey && row[foundKey] !== undefined && row[foundKey] !== null && String(row[foundKey]).trim() !== "") {
-                return row[foundKey];
-              }
-            }
-            return "";
-          };
-
-          const rawFreq = String(getVal(["Activity Frequency", "Frequency", "Type", "Activity Type"])).trim().toLowerCase();
-          const rawMonth = String(getVal(["Month", "Month Name", "Period Month"])).trim();
-          const rawQuarter = String(getVal(["Quarter", "Quarter Name", "Period Quarter"])).trim();
-          const rawOutput = String(getVal(["Output / Deliverable", "Output/Deliverable", "Deliverable", "Output", "Activity", "Activity Name", "Title"])).trim();
-          const rawDeadline = getVal(["Deadline", "Deadline Date", "Due Date", "Due"]);
-          const rawResp = String(getVal(["Requires Response Rate", "Response Rate", "Response Rate Required", "Response Rate (Yes/No)", "Response Rate (%)"])).trim().toLowerCase();
-
-          const parsedDeadline = parseExcelDate(rawDeadline);
-          const isRespRequired = ["yes", "true", "1", "y"].includes(rawResp);
-
-          let activityType: ActivityType = "monthly";
-          let month: string | null = null;
-          let quarter: string | null = null;
-
-          if (rawFreq.includes("quarter") || (!rawFreq && rawQuarter)) {
-            activityType = "quarterly";
-            const qUpper = rawQuarter.toUpperCase();
-            if (qUpper.includes("1") || qUpper === "Q1") quarter = "Q1";
-            else if (qUpper.includes("2") || qUpper === "Q2") quarter = "Q2";
-            else if (qUpper.includes("3") || qUpper === "Q3") quarter = "Q3";
-            else if (qUpper.includes("4") || qUpper === "Q4") quarter = "Q4";
-            else quarter = rawQuarter || "Q1";
-          } else if (rawFreq.includes("one") || rawFreq.includes("time") || (!rawFreq && !rawMonth && !rawQuarter)) {
-            activityType = "one-time";
-          } else {
-            activityType = "monthly";
-            const matchedMonth = MONTHS.find((m) => m.toLowerCase() === rawMonth.toLowerCase());
-            month = matchedMonth || rawMonth || (parsedDeadline && parsedDeadline.includes("-") ? MONTHS[parseInt(parsedDeadline.split("-")[1], 10) - 1] : "January");
-          }
-
-          const errs: string[] = [];
-          if (!rawOutput) errs.push("Missing deliverable");
-          if (!parsedDeadline || !/^\d{4}-\d{2}-\d{2}$/.test(parsedDeadline)) errs.push("Invalid deadline");
-
-          return {
-            activity_type: activityType,
-            quarter,
-            month,
-            output_deliverable: rawOutput,
-            deadline: parsedDeadline,
-            response_rate_fillable: isRespRequired,
-            isValid: errs.length === 0,
-            errors: errs,
-          };
-        });
-
-        const validRows = items.filter((it) => it.output_deliverable || it.deadline);
-        if (validRows.length === 0) {
+        const papKeys = forYear ? new Set(target.papNames.map(papKey)) : undefined;
+        const items = rawRows
+          .map((row) => parseActivityRow(row, papKeys))
+          .filter((it) => it.output_deliverable || it.deadline);
+        if (items.length === 0) {
           throw new Error("No valid activity rows found in the file.");
         }
-        setState({ step: "ready", file: selected, items: validRows });
+        setState({ step: "ready", file: selected, items });
       } catch (err: any) {
         setState({ step: "failed", file: selected, items: [], message: err.message || "Failed to parse Excel file." });
       }
@@ -1212,28 +1273,39 @@ function ImportActivitiesModal({
   async function handleImport() {
     if (state.step !== "ready" && state.step !== "failed") return;
     const { file, items } = state;
-    const validActivities = items.filter((it) => it.isValid);
-    if (validActivities.length === 0) {
+    const valid = items.filter((it) => it.isValid);
+    if (valid.length === 0) {
       setState({ step: "failed", file, items, message: "Please fix errors in the file before importing." });
       return;
     }
 
+    const toSave = (a: ParsedActivityItem): ActivityTemplateItem => ({
+      activity_type: a.activity_type,
+      quarter: a.quarter,
+      month: a.month,
+      output_deliverable: a.output_deliverable,
+      deadline: a.deadline,
+      response_rate_fillable: a.response_rate_fillable,
+      rate_ipcr: a.rate_ipcr,
+      rate_field_awards: a.rate_field_awards,
+      fa_category: a.fa_category,
+    });
+
     setState({ step: "importing", file, items });
     try {
-      const res = await addActivitiesBulk(
-        pap.id,
-        validActivities.map((a) => ({
-          activity_type: a.activity_type,
-          quarter: a.quarter,
-          month: a.month,
-          output_deliverable: a.output_deliverable,
-          deadline: a.deadline,
-          response_rate_fillable: a.response_rate_fillable,
-        }))
-      );
-      // Done: the dialog closes and the new activities appear in the list.
-      if (res.success && res.data) onSuccess(res.data);
-      else setState({ step: "failed", file, items, message: res.error || "Failed to import activities." });
+      if (target.kind === "pap") {
+        const res = await addActivitiesBulk(target.pap.id, valid.map(toSave));
+        // Done: the dialog closes and the new activities appear in the list.
+        if (res.success && res.data) onPapImported?.(res.data);
+        else setState({ step: "failed", file, items, message: res.error || "Failed to import activities." });
+      } else {
+        const res = await importActivitiesForYear(
+          target.year,
+          valid.map((a) => ({ ...toSave(a), pap_name: a.pap_name }))
+        );
+        if (res.success) onYearImported?.(res.count ?? valid.length, res.paps ?? 0);
+        else setState({ step: "failed", file, items, message: res.error || "Failed to import activities." });
+      }
     } catch (err: any) {
       setState({ step: "failed", file, items, message: err?.message || "Failed to import activities." });
     }
@@ -1247,7 +1319,7 @@ function ImportActivitiesModal({
 
   return (
     <Dialog
-      title={`Import activities · ${pap.name}`}
+      title={forYear ? `Import activities for ${target.year}` : `Import activities · ${target.pap.name}`}
       onClose={onClose}
       busy={importing}
       size="lg"
@@ -1262,6 +1334,12 @@ function ImportActivitiesModal({
         />
       }
     >
+      {forYear && (
+        <p className="text-xs text-ink-400">
+          Each row needs a PAP column with the name of one of the {target.papNames.length} PAPs in {target.year}. Rows with
+          problems are skipped; the rest go in together.
+        </p>
+      )}
       <div
         onClick={() => !importing && fileInputRef.current?.click()}
         className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-colors ${
@@ -1286,10 +1364,14 @@ function ImportActivitiesModal({
 
       <button
         type="button"
-        onClick={downloadActivityTemplate}
+        onClick={() =>
+          forYear
+            ? downloadActivityTemplate({ year: target.year, papNames: target.papNames })
+            : downloadActivityTemplate()
+        }
         className="inline-flex items-center gap-1.5 text-[11px] font-mono text-ink-400 hover:text-accent transition-colors cursor-pointer"
       >
-        <Download size={12} /> Download template
+        <Download size={12} /> Download {forYear ? `${target.year} ` : ""}template
       </button>
 
       <FormError message={state.step === "failed" ? state.message : null} />
@@ -1307,13 +1389,13 @@ function ImportActivitiesModal({
               </span>
               {invalidCount > 0 && (
                 <span className="px-2 py-0.5 rounded bg-red-50 text-red-700 font-semibold border border-red-200">
-                  {invalidCount} invalid
+                  {invalidCount} with problems
                 </span>
               )}
             </div>
           </div>
 
-          <div className="max-h-56 overflow-y-auto border border-border rounded-lg divide-y divide-border/60 bg-surface text-xs">
+          <div className="max-h-72 overflow-y-auto border border-border rounded-lg divide-y divide-border/60 bg-surface text-xs">
             {parsedItems.map((item, idx) => (
               <div
                 key={idx}
@@ -1322,8 +1404,11 @@ function ImportActivitiesModal({
                 }`}
               >
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className={`text-[9px] font-mono uppercase px-1.5 py-0.2 rounded font-semibold ${
+                  {forYear && item.pap_name && (
+                    <p className="text-[10px] font-mono text-ink-400 truncate mb-0.5">{item.pap_name}</p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`text-[9px] font-mono uppercase px-1.5 py-0.5 rounded font-semibold ${
                       item.activity_type === "monthly" ? "bg-blue-100 text-blue-800" :
                       item.activity_type === "quarterly" ? "bg-purple-100 text-purple-800" :
                       "bg-amber-100 text-amber-800"
@@ -1339,10 +1424,11 @@ function ImportActivitiesModal({
                       Due: {fmtDate(item.deadline)}
                     </span>
                     {item.response_rate_fillable && (
-                      <span className="text-[9px] font-mono text-accent-600 bg-accent-50 px-1 py-0.2 rounded border border-accent/20">
+                      <span className="text-[9px] font-mono text-accent-600 bg-accent-50 px-1 py-0.5 rounded border border-accent/20">
                         Rate Required
                       </span>
                     )}
+                    <RatingTypeBadges value={item} />
                   </div>
                   <p className="text-ink font-medium mt-1 leading-snug">{item.output_deliverable || "<Missing Output Name>"}</p>
                   {item.errors.length > 0 && (
@@ -1371,6 +1457,7 @@ type PapDialog =
   | { kind: "editActivity"; activity: PapActivity }
   | { kind: "focal"; pap: PapWithDetails }
   | { kind: "import"; pap: PapWithDetails }
+  | { kind: "importYear" }
   | { kind: "copy"; fromYear: number; toYear: number; sourcePaps: Pap[]; targetPaps: Pap[] };
 export default function PapConfigClient({ year, initialPaps, userRole, initialFocal, staff }: Props) {
   const [copying, setCopying] = useState(false);
@@ -1400,6 +1487,7 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
+  const [pageNotice, setPageNotice] = useState<string | null>(null);
 
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
 
@@ -1464,13 +1552,23 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
             </button>
           )}
           <button
-            onClick={downloadActivityTemplate}
+            onClick={() => downloadActivityTemplate({ year, papNames: paps.map((p) => p.name) })}
             className="flex items-center gap-1.5 px-3.5 py-2 border border-border hover:border-emerald-500 hover:text-emerald-700 bg-surface text-ink text-xs font-mono rounded-md transition-colors cursor-pointer shadow-2xs"
-            title="Download Excel (.xlsx) template for bulk activity import"
+            title={`Excel template for importing activities into any ${year} PAP, with a PAP column`}
           >
             <FileSpreadsheet size={15} className="text-emerald-600" />
-            <span>Download XLSX Template</span>
+            <span>{year} Template</span>
           </button>
+          {paps.length > 0 && (
+            <button
+              onClick={() => setDialog({ kind: "importYear" })}
+              className="flex items-center gap-1.5 px-3.5 py-2 border border-border hover:border-emerald-500 hover:text-emerald-700 bg-surface text-ink text-xs font-mono rounded-md transition-colors cursor-pointer shadow-2xs"
+              title={`Import activities for several ${year} PAPs from one Excel file`}
+            >
+              <Upload size={15} className="text-emerald-600" />
+              <span>Import for {year}</span>
+            </button>
+          )}
           <button
             onClick={() => setDialog({ kind: "addPap" })}
             className="flex items-center gap-2 px-4 py-2 bg-accent hover:bg-accent-600 text-white text-sm font-mono rounded-md transition-colors cursor-pointer shadow-sm"
@@ -1485,6 +1583,16 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
         <div className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 text-xs p-3 rounded-lg">
           <AlertCircle size={14} className="shrink-0 mt-0.5" />
           <span>{pageError}</span>
+        </div>
+      )}
+
+      {pageNotice && (
+        <div role="status" className="flex items-start gap-2 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs p-3 rounded-lg">
+          <Check size={14} className="shrink-0 mt-0.5" />
+          <span className="flex-1">{pageNotice}</span>
+          <button type="button" onClick={() => setPageNotice(null)} className="text-emerald-700 hover:text-emerald-900" aria-label="Dismiss">
+            <X size={13} />
+          </button>
         </div>
       )}
 
@@ -1709,13 +1817,14 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                                           >
                                             <div className="flex-1 min-w-[200px]">
                                               <p className="font-medium text-ink leading-snug">{act.output_deliverable}</p>
-                                              <div className="flex items-center gap-3 mt-1 text-[11px] font-mono text-ink-400">
+                                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] font-mono text-ink-400">
                                                 <span>Deadline: <strong className="text-ink">{fmtDate(act.deadline)}</strong></span>
                                                 {act.response_rate_fillable && (
                                                   <span className="text-[9px] px-1.5 py-0.2 rounded bg-accent-50 text-accent-600 border border-accent/20 font-semibold">
                                                     Response Rate Required
                                                   </span>
                                                 )}
+                                                <RatingTypeBadges value={act} />
                                               </div>
                                             </div>
                                             <div className="flex items-center gap-1.5">
@@ -1807,13 +1916,14 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                                           >
                                             <div className="flex-1 min-w-[200px]">
                                               <p className="font-medium text-ink leading-snug">{act.output_deliverable}</p>
-                                              <div className="flex items-center gap-3 mt-1 text-[11px] font-mono text-ink-400">
+                                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] font-mono text-ink-400">
                                                 <span>Deadline: <strong className="text-ink">{fmtDate(act.deadline)}</strong></span>
                                                 {act.response_rate_fillable && (
                                                   <span className="text-[9px] px-1.5 py-0.2 rounded bg-accent-50 text-accent-600 border border-accent/20 font-semibold">
                                                     Response Rate Required
                                                   </span>
                                                 )}
+                                                <RatingTypeBadges value={act} />
                                               </div>
                                             </div>
                                             <div className="flex items-center gap-1.5">
@@ -1882,13 +1992,14 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                                     >
                                       <div className="flex-1 min-w-[200px]">
                                         <p className="font-medium text-ink leading-snug">{act.output_deliverable}</p>
-                                        <div className="flex items-center gap-3 mt-1 text-[11px] font-mono text-ink-400">
+                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] font-mono text-ink-400">
                                           <span>Deadline: <strong className="text-ink">{fmtDate(act.deadline)}</strong></span>
                                           {act.response_rate_fillable && (
                                             <span className="text-[9px] px-1.5 py-0.2 rounded bg-accent-50 text-accent-600 border border-accent/20 font-semibold">
                                               Response Rate Required
                                             </span>
                                           )}
+                                          <RatingTypeBadges value={act} />
                                         </div>
                                       </div>
                                       <div className="flex items-center gap-1.5">
@@ -2005,12 +2116,25 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
 
       {dialog?.kind === "import" && (
         <ImportActivitiesModal
-          pap={dialog.pap}
+          target={{ kind: "pap", pap: dialog.pap }}
           onClose={close}
-          onSuccess={(freshActivities) => {
+          onPapImported={(freshActivities) => {
             const papId = dialog.pap.id;
             setPaps((prev) => prev.map((p) => (p.id === papId ? { ...p, activities: freshActivities } : p)));
             close();
+          }}
+        />
+      )}
+
+      {dialog?.kind === "importYear" && (
+        <ImportActivitiesModal
+          target={{ kind: "year", year, papNames: paps.map((p) => p.name) }}
+          onClose={close}
+          onYearImported={async (count, papCount) => {
+            close();
+            const fresh = await getPapConfigOverview(year);
+            setPaps(fresh.paps);
+            setPageNotice(`Imported ${count} ${count === 1 ? "activity" : "activities"} into ${papCount} PAP${papCount === 1 ? "" : "s"}.`);
           }}
         />
       )}

@@ -85,6 +85,30 @@ export function pickYear(param: string | undefined, fallback: number): number {
 
 export type ActivityType = "monthly" | "quarterly" | "one-time";
 
+// ── Rating types ─────────────────────────────────────────────────────────────
+// An activity counts toward IPCR, Field Awards (in exactly one category), both, or
+// neither yet. RSSO sets this per activity.
+export const FA_CATEGORIES = ["Household", "Agri", "Establishment", "Censuses", "CBMS"] as const;
+export type FaCategory = (typeof FA_CATEGORIES)[number];
+
+export type RatingType = {
+  rate_ipcr: boolean;
+  rate_field_awards: boolean;
+  fa_category: FaCategory | null;
+};
+
+/** The category with the same name, ignoring case and spaces; null if none matches. */
+export function matchFaCategory(value: string | null | undefined): FaCategory | null {
+  const wanted = (value ?? "").trim().toLowerCase();
+  return FA_CATEGORIES.find((c) => c.toLowerCase() === wanted) ?? null;
+}
+
+/** Why a rating type can't be saved, or null when it can. */
+export function ratingTypeProblem(t: Partial<RatingType>): string | null {
+  if (t.rate_field_awards && !t.fa_category) return "Choose a Field Awards category.";
+  return null;
+}
+
 export type PapActivity = {
   id: string;
   pap_id: string;
@@ -95,6 +119,9 @@ export type PapActivity = {
   output_deliverable: string;
   deadline: string; // ISO date
   response_rate_fillable: boolean;
+  rate_ipcr: boolean;
+  rate_field_awards: boolean;
+  fa_category: FaCategory | null;
   created_at: string;
 };
 
@@ -178,6 +205,8 @@ export type RatingsReport = {
   years: number[];
   as_of: string;
   missing_activity_rating: number;
+  /** Whether PSO accounts can see this year's ratings. */
+  released: boolean;
   offices: OfficeRating[];
   projects: ProjectRating[];
   focal_persons: FocalPersonRating[];

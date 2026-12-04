@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Globe } from "lucide-react";
-import type { Pap, PapActivity, PapSubmission, PortalRole } from "@/lib/types";
+import { Globe, UserRound, UserCog } from "lucide-react";
+import type { FocalAssignment, Pap, PapActivity, PapSubmission, PortalRole, StaffOption } from "@/lib/types";
 import { PSO_OFFICES } from "@/lib/types";
+import FocalPersonsModal from "../../pap-config/focal-persons-modal";
 import AllProvincesTab from "./all-provinces-tab";
 import ProvinceTab from "./province-tab";
 
@@ -16,6 +17,10 @@ interface Props {
   initialSubmissions: PapSubmission[];
   userRole: PortalRole | null;
   userOffice: string | null;   // e.g. "Davao del Sur" for PSO, null/RSSO for RSSO
+  initialFocal: FocalAssignment[];
+  staff: StaffOption[];
+  /** Whether RSSO has released this PAP year's ratings to PSO accounts. */
+  ratingsReleased: boolean;
 }
 
 export default function PapDetailClient({
@@ -25,10 +30,14 @@ export default function PapDetailClient({
   initialSubmissions,
   userRole,
   userOffice,
+  initialFocal,
+  staff,
+  ratingsReleased,
 }: Props) {
   const isRSSO         = userRole === "RSSO" || userRole === "SuperAdmin";
   const isPSO          = userRole === "PSO";
-  const canAddActivity = isRSSO;
+  // RSSO always sees ratings; PSO only once RSSO releases the year.
+  const showRatings    = isRSSO || (isPSO && ratingsReleased);
 
   // PSO starts on their own province tab; RSSO starts on "All Provinces"
   const defaultTab = isPSO && userOffice ? userOffice : ALL_TAB;
@@ -37,6 +46,8 @@ export default function PapDetailClient({
   // Shared state — lifted so both AllProvincesTab and ProvinceTab stay in sync
   const [activities,   setActivities]   = useState<PapActivity[]>(initialActivities);
   const [submissions,  setSubmissions]  = useState<PapSubmission[]>(initialSubmissions);
+  const [focal,        setFocal]        = useState<FocalAssignment[]>(initialFocal);
+  const [editingFocal, setEditingFocal] = useState(false);
 
   // Build tab list
   const tabs: { id: string; label: string }[] = [];
@@ -48,6 +59,11 @@ export default function PapDetailClient({
   } else if (isRSSO) {
     PSO_OFFICES.forEach((office) => tabs.push({ id: office, label: office }));
   }
+
+  const onProvince = activeTab !== ALL_TAB;
+  const current = focal.find((f) => f.office === activeTab);
+  // RSSO can set any province's focal persons; PSO only their own.
+  const canSetFocal = isRSSO || (isPSO && userOffice === activeTab);
 
   return (
     <div className="flex flex-col gap-4">
@@ -73,11 +89,46 @@ export default function PapDetailClient({
         })}
       </div>
 
+      {/* Focal persons of the province shown */}
+      {onProvince && (
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-border bg-surface px-4 py-2.5 text-xs">
+          <span className="flex items-center gap-1.5 text-ink-400 font-mono text-[10px] uppercase tracking-wider">
+            <UserRound size={12} /> {activeTab}
+          </span>
+          <span>
+            <span className="text-ink-400">Focal person: </span>
+            {current?.focal_name ? (
+              <strong className="font-medium text-ink">{current.focal_name}</strong>
+            ) : (
+              <span className="text-amber-700">not set</span>
+            )}
+          </span>
+          <span>
+            <span className="text-ink-400">Alternate: </span>
+            {current?.alternate_name ? (
+              <strong className="font-medium text-ink">{current.alternate_name}</strong>
+            ) : (
+              <span className="text-ink-400">—</span>
+            )}
+          </span>
+          {canSetFocal && (
+            <button
+              type="button"
+              onClick={() => setEditingFocal(true)}
+              className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-md text-xs font-mono text-ink hover:border-accent/50 hover:text-accent transition-colors cursor-pointer"
+            >
+              <UserCog size={13} /> {current?.focal_id || current?.alternate_id ? "Change" : "Set"} focal persons
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Tab content */}
       {activeTab === ALL_TAB && isRSSO ? (
         <AllProvincesTab
           activities={activities}
           submissions={submissions}
+          focal={focal}
           onSelectProvince={(office) => setActiveTab(office)}
         />
       ) : (
@@ -87,8 +138,27 @@ export default function PapDetailClient({
           activities={activities}
           submissions={submissions}
           userRole={userRole}
+          showRatings={showRatings}
           onActivitiesChange={setActivities}
           onSubmissionsChange={setSubmissions}
+        />
+      )}
+
+      {editingFocal && onProvince && (
+        <FocalPersonsModal
+          papId={pap.id}
+          papName={pap.name}
+          assignments={focal}
+          staff={staff}
+          offices={[activeTab]}
+          onClose={() => setEditingFocal(false)}
+          onSaved={(updated) => {
+            // updated holds the shown province's new row plus the untouched others.
+            setFocal((prev) => [
+              ...prev.filter((f) => f.office !== activeTab),
+              ...updated.filter((f) => f.office === activeTab),
+            ]);
+          }}
         />
       )}
     </div>

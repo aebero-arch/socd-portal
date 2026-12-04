@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getMe } from "@/lib/me";
 import { modulesFor, type Module } from "@/lib/nav";
+import { getReleasedYears } from "@/lib/rating-release";
 
 function NavLink({ m }: { m: Module }) {
   const Icon = m.icon;
@@ -16,7 +17,10 @@ function NavLink({ m }: { m: Module }) {
 }
 
 export default async function Sidebar() {
-  const modules = modulesFor((await getMe())?.portal_role ?? null);
+  const role = (await getMe())?.portal_role ?? null;
+  // PSO accounts see PAP Ratings only once RSSO has released a year's ratings.
+  const ratingsReleased = role === "PSO" ? (await getReleasedYears()).length > 0 : false;
+  const modules = modulesFor(role, ratingsReleased);
   const main = modules.filter((m) => !m.settings);
   const settings = modules.filter((m) => m.settings);
 

@@ -2,7 +2,7 @@
 
 import { backendUrl, getAuthorizationHeaders, getServerToken } from "@/lib/api/server";
 import { revalidatePath } from "next/cache";
-import type { Pap, PapActivity, PapYears, ActivityType, FocalAssignment, StaffOption } from "@/lib/types";
+import type { Pap, PapActivity, PapYears, ActivityType, FocalAssignment, StaffOption, FaCategory } from "@/lib/types";
 
 async function getAuthHeaders() {
   const token = await getServerToken();
@@ -20,6 +20,14 @@ export interface ActivityTemplateItem {
   output_deliverable: string;
   deadline: string;
   response_rate_fillable: boolean;
+  rate_ipcr?: boolean;
+  rate_field_awards?: boolean;
+  fa_category?: FaCategory | null;
+}
+
+/** One row of the whole-year import: an activity plus the name of its PAP. */
+export interface YearActivityRow extends ActivityTemplateItem {
+  pap_name: string;
 }
 
 export interface CreatePapPayload {
@@ -37,6 +45,9 @@ export interface AddActivityPayload {
   output_deliverable: string;
   deadline: string;
   response_rate_fillable: boolean;
+  rate_ipcr?: boolean;
+  rate_field_awards?: boolean;
+  fa_category?: FaCategory | null;
 }
 
 export interface UpdateActivityPayload {
@@ -46,6 +57,9 @@ export interface UpdateActivityPayload {
   output_deliverable?: string;
   deadline?: string;
   response_rate_fillable?: boolean;
+  rate_ipcr?: boolean;
+  rate_field_awards?: boolean;
+  fa_category?: FaCategory | null;
 }
 
 export async function createPap(
@@ -151,6 +165,33 @@ export async function addActivitiesBulk(
     revalidatePath("/monitoring");
     revalidatePath("/monitoring/[papId]", "page");
     return { success: true, count: data.count, data: data.data };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Whole-year import: every row names its PAP, matched by name to that year's PAPs.
+ * All rows go in together, or none do.
+ */
+export async function importActivitiesForYear(
+  year: number,
+  rows: YearActivityRow[]
+): Promise<{ success: boolean; error?: string; count?: number; paps?: number }> {
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${backendUrl}/api/monitoring/bulk-year`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ year, rows }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { success: false, error: data.detail || "Failed to import activities" };
+    revalidatePath("/pap-config");
+    revalidatePath("/monitoring");
+    revalidatePath("/monitoring/[papId]", "page");
+    revalidatePath("/ratings");
+    return { success: true, count: data.count, paps: data.paps };
   } catch (err: any) {
     return { success: false, error: err.message };
   }
@@ -337,6 +378,8 @@ export async function saveFocalAssignment(
     if (!res.ok) return { success: false, error: data.detail || "Failed to save focal persons" };
     revalidatePath("/pap-config");
     revalidatePath("/ratings");
+    revalidatePath("/monitoring");
+    revalidatePath("/monitoring/[papId]", "page");
     return { success: true, data: data.data };
   } catch (err: any) {
     return { success: false, error: err.message };

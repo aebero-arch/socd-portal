@@ -6,7 +6,7 @@ import {
   getServerToken,
 } from "@/lib/api/server";
 import { revalidatePath } from "next/cache";
-import type { Pap, PapActivity, PapSubmission, PapYears, PortalRole } from "@/lib/types";
+import type { FocalAssignment, Pap, PapActivity, PapSubmission, PapYears, PortalRole } from "@/lib/types";
 import { getMe } from "@/lib/me";
 
 async function getAuthHeaders() {
@@ -125,6 +125,51 @@ export async function getSubmissions(papId: string): Promise<PapSubmission[]> {
     return await res.json();
   } catch {
     return [];
+  }
+}
+
+/** Focal and alternate for every PAP and province (all years). */
+export async function getAllFocalAssignments(): Promise<FocalAssignment[]> {
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${backendUrl}/api/focal-persons`, { headers, cache: "no-store" });
+    return res.ok ? await res.json() : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Focal and alternate for each province of one PAP (provinces with none have nulls). */
+export async function getPapFocalAssignments(papId: string): Promise<FocalAssignment[]> {
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${backendUrl}/api/paps/${papId}/focal-persons`, { headers, cache: "no-store" });
+    return res.ok ? await res.json() : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Show or hide one year's ratings from PSO accounts (SuperAdmin/RSSO only). */
+export async function setRatingRelease(
+  year: number,
+  released: boolean
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${backendUrl}/api/ratings/release/${year}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ released }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { success: false, error: data.detail || "Failed to save the setting" };
+    revalidatePath("/ratings");
+    revalidatePath("/monitoring/[papId]", "page");
+    revalidatePath("/", "layout");
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message };
   }
 }
 

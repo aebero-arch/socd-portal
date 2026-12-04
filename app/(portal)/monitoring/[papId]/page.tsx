@@ -8,7 +8,10 @@ import {
   getActivities,
   getPaps,
   getSubmissions,
+  getPapFocalAssignments,
 } from "@/lib/monitoring-actions";
+import { getStaffOptions } from "../../pap-config/actions";
+import { getReleasedYears } from "@/lib/rating-release";
 import PapDetailClient from "./pap-detail-client";
 
 export const dynamic = "force-dynamic";
@@ -20,12 +23,15 @@ interface Props {
 export default async function PapDetailPage({ params }: Props) {
   const { papId } = await params;
 
-  const [pap, profile, initialActivities, allPaps, initialSubmissions] = await Promise.all([
+  const [pap, profile, initialActivities, allPaps, initialSubmissions, focal, staff, releasedYears] = await Promise.all([
     getPap(papId),
     getMyProfile(),
     getActivities(papId),
     getPaps(),
     getSubmissions(papId),
+    getPapFocalAssignments(papId),
+    getStaffOptions(),
+    getReleasedYears(),
   ]);
 
   if (!pap) notFound();
@@ -53,6 +59,9 @@ export default async function PapDetailPage({ params }: Props) {
         initialSubmissions={initialSubmissions}
         userRole={profile?.portal_role ?? null}
         userOffice={profile?.office ?? null}
+        initialFocal={focal}
+        staff={staff}
+        ratingsReleased={releasedYears.includes(pap.year)}
       />
     </div>
   );

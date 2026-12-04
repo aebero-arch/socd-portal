@@ -19,6 +19,7 @@ export default function FocalPersonsModal({
   staff,
   onClose,
   onSaved,
+  offices = PSO_OFFICES,
 }: {
   papId: string;
   papName: string;
@@ -26,9 +27,11 @@ export default function FocalPersonsModal({
   staff: StaffOption[];
   onClose: () => void;
   onSaved: (updated: FocalAssignment[]) => void;
+  /** Provinces to show. PSO accounts get only their own. Default: all five. */
+  offices?: readonly string[];
 }) {
   const initialRows: Record<string, Row> = {};
-  PSO_OFFICES.forEach((office) => {
+  offices.forEach((office) => {
     const a = assignments.find((x) => x.office === office);
     initialRows[office] = { focal_id: a?.focal_id ?? "", alternate_id: a?.alternate_id ?? "" };
   });
@@ -48,7 +51,7 @@ export default function FocalPersonsModal({
 
   async function handleSave() {
     const nextErrors: Record<string, string> = {};
-    const changed = PSO_OFFICES.filter(
+    const changed = offices.filter(
       (o) =>
         rows[o].focal_id !== initialRows[o].focal_id ||
         rows[o].alternate_id !== initialRows[o].alternate_id
@@ -109,7 +112,7 @@ export default function FocalPersonsModal({
           <span>Focal person</span>
           <span>Alternate</span>
         </div>
-        {PSO_OFFICES.map((office) => {
+        {offices.map((office) => {
           const options = staff.filter((s) => s.office === office);
           const row = rows[office];
           return (

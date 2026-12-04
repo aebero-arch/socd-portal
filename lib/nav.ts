@@ -17,10 +17,12 @@ import type { PortalRole } from "@/lib/types";
  * Who can open a module:
  * - everyone: every signed-in account
  * - regional: everyone except PSO (provincial) accounts
+ * - ratings:  everyone except PSO accounts, and PSO accounts too once RSSO has
+ *             released at least one year's ratings
  * - admin:    SuperAdmin and RSSO only
  * - superadmin: SuperAdmin only
  */
-export type Access = "everyone" | "regional" | "admin" | "superadmin";
+export type Access = "everyone" | "regional" | "ratings" | "admin" | "superadmin";
 
 export type Module = {
   href: string;
@@ -44,20 +46,22 @@ export const MODULES: Module[] = [
   { href: "/leave", label: "Leave Schedule", icon: CalendarDays, access: "regional", shortcut: true },
   { href: "/comms", label: "Comms & Announcements", icon: Megaphone, access: "everyone" },
   { href: "/links", label: "Links & Resources", icon: Link2, access: "regional" },
-  { href: "/ratings", label: "PAP Ratings", icon: Award, access: "regional" },
+  { href: "/ratings", label: "PAP Ratings", icon: Award, access: "ratings" },
   { href: "/pap-config", label: "PAP Configuration", icon: Settings2, access: "admin", settings: true },
   { href: "/activity", label: "Activity Log", icon: ShieldCheck, access: "superadmin", settings: true },
 ];
 
-export function canOpen(access: Access, role: PortalRole | null): boolean {
+/** ratingsReleased: whether RSSO has released any year's ratings to PSO accounts. */
+export function canOpen(access: Access, role: PortalRole | null, ratingsReleased = false): boolean {
   if (access === "everyone") return true;
   if (access === "regional") return role !== "PSO";
+  if (access === "ratings") return role !== "PSO" || ratingsReleased;
   if (access === "superadmin") return role === "SuperAdmin";
   return role === "SuperAdmin" || role === "RSSO";
 }
 
-export function modulesFor(role: PortalRole | null): Module[] {
-  return MODULES.filter((m) => canOpen(m.access, role));
+export function modulesFor(role: PortalRole | null, ratingsReleased = false): Module[] {
+  return MODULES.filter((m) => canOpen(m.access, role, ratingsReleased));
 }
 
 export function moduleFor(href: string): Module {

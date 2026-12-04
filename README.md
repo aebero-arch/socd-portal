@@ -16,13 +16,43 @@ Projects), year-end ratings, trainings, leave schedule and division links.
 |---|---|
 | 00 Dashboard | Latest announcements, plus staff count, pending leave requests, activities no province has submitted yet, and upcoming trainings. PSO accounts see their own province's staff count and PAP progress instead. |
 | 01 Personnel Directory | Staff list for the whole region with office, role and status, filterable by office and exportable to CSV. SuperAdmin adds, edits and imports staff (CSV or Excel). |
-| 02 PAP Monitoring | One year at a time (year dropdown), with PAPs grouped by Service. Each PAP has a tab per province where the province records submissions and RSSO records ratings. |
+| 02 PAP Monitoring | One year at a time (year dropdown), with PAPs grouped by Service. Each PAP card lists its focal person per province (a PSO account sees its own province only). Each PAP has a tab per province where the province records submissions, RSSO records ratings, and the province's focal person and alternate are shown; RSSO can set them for any province and a PSO account for its own. |
 | 04 Trainings | Upcoming and past trainings, sign-ups, materials links and attendance. |
 | 05 Leave Schedule | Leave requests and approvals. A person's status follows their approved leaves, by date. |
 | 06 Comms & Announcements | Announcements for everyone or for selected offices, with optional link and pinning. SuperAdmin and RSSO post, edit and delete; everyone else sees the ones meant for them. The latest three show on the Dashboard. |
 | 07 Links & Resources | Division links by category. |
-| 08 PAP Ratings | Year-end ratings per province, per focal person and per project for a chosen year, with Excel export. |
-| PAP Configuration | SuperAdmin and RSSO only, one year at a time: create PAPs, set their Service, add activities (or import them from Excel), assign focal persons per province, and copy a year's PAPs into the next. |
+| 08 PAP Ratings | Year-end ratings per province, per focal person and per project for a chosen year, with Excel export. RSSO decides per year whether PSO accounts can see the ratings (see below). |
+| PAP Configuration | SuperAdmin and RSSO only, one year at a time: create PAPs, set their Service, add activities (or import them from Excel), choose what each activity is rated for, assign focal persons per province, and copy a year's PAPs into the next. |
+
+### What each activity is rated for
+
+Each activity counts toward **IPCR**, **Field Awards**, both, or neither yet
+("Rating not set"). A Field Awards activity belongs to exactly one category:
+Household, Agri, Establishment, Censuses or CBMS. RSSO sets this on the add
+and edit activity forms, or in the Excel import (columns *IPCR*, *Field
+Awards* and *Field Awards Category*, each Yes/No except the category). The
+categories live in `FA_CATEGORIES` in `backend/main.py` and `lib/types.ts`;
+keep the two lists the same. The rating criteria for each type are still to
+come, so for now ratings are calculated as described below for every activity.
+
+### Importing activities from Excel
+
+- **One PAP:** the **Import** button on a PAP in PAP Configuration. The file
+  has no PAP column.
+- **Whole year:** **Import for (year)** at the top of PAP Configuration. Every
+  row has a *PAP* column with the PAP's exact name in that year; the
+  downloaded **(year) Template** lists the names on its *PAPs* sheet. PAPs
+  must already exist (add them first). Rows with problems are shown in the
+  preview and skipped; the rest go in together.
+
+### Showing ratings to provinces
+
+PSO accounts don't see ratings until RSSO releases them. On PAP Ratings, the
+switch next to the year title shows or hides that year's ratings from PSO
+accounts. While a year is released, PSO accounts see PAP Ratings in the
+sidebar (for their own province) and the rating columns on that year's PAPs in
+PAP Monitoring. While it is hidden, the API leaves the ratings out of what it
+sends PSO accounts, so they can't be read some other way.
 
 ### Years
 
@@ -45,8 +75,8 @@ years were added were given the year they were created.
 | Role | Who | Can do |
 |---|---|---|
 | SuperAdmin | Division administrator | Everything. |
-| RSSO | Regional office staff | Manage staff, PAPs, focal persons, trainings and links; enter ratings for every province. |
-| PSO | Provincial office staff | See only Dashboard (their province's staff count and PAP progress), Personnel Directory (whole region, read-only), PAP Monitoring (their province) and Comms & Announcements. Opening any other module's page sends them back to the Dashboard. |
+| RSSO | Regional office staff | Manage staff, PAPs, focal persons, trainings and links; enter ratings for every province; release each year's ratings to provinces. |
+| PSO | Provincial office staff | See only Dashboard (their province's staff count and PAP progress), Personnel Directory (whole region, read-only), PAP Monitoring (their province, including setting its focal persons) and Comms & Announcements, plus PAP Ratings for their province once RSSO releases a year. Opening any other module's page sends them back to the Dashboard. |
 
 New staff can sign in with Google if their directory email is a Google
 account. Password sign-in only works for accounts that have a password set.

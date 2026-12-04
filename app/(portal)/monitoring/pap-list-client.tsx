@@ -1,13 +1,52 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, FileBarChart, Clock } from "lucide-react";
-import { PAP_SERVICES } from "@/lib/types";
-import type { Pap } from "@/lib/types";
+import { ArrowRight, FileBarChart, Clock, UserRound } from "lucide-react";
+import { PAP_SERVICES, PSO_OFFICES } from "@/lib/types";
+import type { FocalAssignment, Pap } from "@/lib/types";
 
 interface Props {
   paps: Pap[];
   year: number;
+  focal: FocalAssignment[];
+  /** A PSO account's province: its cards show only that province's focal persons. */
+  userOffice: string | null;
+}
+
+const PROVINCE_SHORT: Record<string, string> = {
+  "Davao del Norte": "DDN",
+  "Davao del Sur": "DDS",
+  "Davao Oriental": "DO",
+  "Davao de Oro": "DDO",
+  "Davao Occidental": "DOcc",
+};
+
+/** Focal person names on a PAP card: one line per province (or only the PSO's own). */
+function FocalLines({ focal, offices }: { focal: FocalAssignment[]; offices: readonly string[] }) {
+  return (
+    <div className="space-y-0.5">
+      {offices.map((office) => {
+        const a = focal.find((f) => f.office === office);
+        return (
+          <p key={office} className="flex items-baseline gap-1.5 text-[11px] leading-snug min-w-0">
+            <span className="font-mono text-[10px] text-ink-400 w-9 shrink-0" title={office}>
+              {PROVINCE_SHORT[office] ?? office}
+            </span>
+            {a?.focal_name ? (
+              <span className="text-ink truncate" title={a.alternate_name ? `Alternate: ${a.alternate_name}` : undefined}>
+                {a.focal_name}
+                {offices.length === 1 && a.alternate_name && (
+                  <span className="text-ink-400"> · alt. {a.alternate_name}</span>
+                )}
+              </span>
+            ) : (
+              <span className="text-amber-700">No focal person yet</span>
+            )}
+          </p>
+        );
+      })}
+    </div>
+  );
 }
 
 const NO_SERVICE = "No service yet";
@@ -34,7 +73,8 @@ function groupByService(paps: Pap[]): { service: string; paps: Pap[] }[] {
     }));
 }
 
-export default function PapListClient({ paps, year }: Props) {
+export default function PapListClient({ paps, year, focal, userOffice }: Props) {
+  const offices: readonly string[] = userOffice ? [userOffice] : PSO_OFFICES;
   if (paps.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-center">
@@ -88,6 +128,14 @@ export default function PapListClient({ paps, year }: Props) {
                   <h3 className="font-display font-semibold text-sm text-ink leading-snug line-clamp-3">
                     {pap.name}
                   </h3>
+                </div>
+
+                {/* Focal persons */}
+                <div className="border-t border-border/60 pt-2">
+                  <p className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-ink-400 mb-1">
+                    <UserRound size={11} /> Focal person{offices.length > 1 ? "s" : ""}
+                  </p>
+                  <FocalLines focal={focal.filter((f) => f.pap_id === pap.id)} offices={offices} />
                 </div>
 
                 {/* Footer */}

@@ -1,4 +1,4 @@
-import { getPapsOverview } from "@/lib/monitoring-actions";
+import { getPapsOverview, getAllFocalAssignments, getMyProfile } from "@/lib/monitoring-actions";
 import PageHeader from "@/components/page-header";
 import { pickYear } from "@/lib/types";
 import YearSelect from "@/components/year-select";
@@ -19,7 +19,11 @@ export default async function MonitoringPage({ searchParams }: Props) {
   const { year: yearParam } = await searchParams;
   // One request returns the year info and that year's PAPs.
   const requested = yearParam && /^\d{4}$/.test(yearParam) ? Number(yearParam) : undefined;
-  const overview = await getPapsOverview(requested);
+  const [overview, focal, profile] = await Promise.all([
+    getPapsOverview(requested),
+    getAllFocalAssignments(),
+    getMyProfile(),
+  ]);
   const yearInfo = overview;
   const year = pickYear(yearParam, overview.year);
   const paps = overview.paps;
@@ -37,7 +41,12 @@ export default async function MonitoringPage({ searchParams }: Props) {
         }
       />
 
-      <PapListClient paps={paps} year={year} />
+      <PapListClient
+        paps={paps}
+        year={year}
+        focal={focal}
+        userOffice={profile?.portal_role === "PSO" ? profile.office : null}
+      />
     </div>
   );
 }

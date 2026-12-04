@@ -299,6 +299,16 @@ def init_db():
                     expires_at DATETIME NOT NULL
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
             """))
+            # One row per PAP year whose ratings RSSO has released to PSO accounts.
+            # No row (or released = FALSE) means PSO accounts don't see that year's ratings.
+            db.execute(text("""
+                CREATE TABLE IF NOT EXISTS rating_release (
+                    year        INT       NOT NULL PRIMARY KEY,
+                    released    BOOLEAN   NOT NULL DEFAULT FALSE,
+                    updated_by  CHAR(36)  NULL,
+                    updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+            """))
             db.commit()
 
             # 3. Run safe column migrations for existing tables
@@ -309,6 +319,10 @@ def init_db():
                 ("paps",      "year",         "ALTER TABLE paps ADD COLUMN year INT NULL"),
                 # Tokens issued before this time are rejected (set on password change).
                 ("personnel", "sessions_valid_after", "ALTER TABLE personnel ADD COLUMN sessions_valid_after DATETIME NULL"),
+                # Which ratings an activity counts toward: IPCR, Field Awards (with one category), or both.
+                ("pap_monitoring", "rate_ipcr",         "ALTER TABLE pap_monitoring ADD COLUMN rate_ipcr BOOLEAN NOT NULL DEFAULT FALSE"),
+                ("pap_monitoring", "rate_field_awards", "ALTER TABLE pap_monitoring ADD COLUMN rate_field_awards BOOLEAN NOT NULL DEFAULT FALSE"),
+                ("pap_monitoring", "fa_category",       "ALTER TABLE pap_monitoring ADD COLUMN fa_category VARCHAR(32) NULL"),
             ]
             for table, column, ddl in migrations:
                 exists = db.execute(text("""
@@ -750,6 +764,9 @@ class ActivityCreate(BaseModel):
     output_deliverable: str = Field(min_length=1, max_length=1000)
     deadline: date
     response_rate_fillable: bool = False
+    rate_ipcr: bool = False
+    rate_field_awards: bool = False
+    fa_category: Optional[str] = Field(default=None, max_length=32)
 
 class ActivityPatch(BaseModel):
     # Activity template fields only (no per-province data)
@@ -759,6 +776,9 @@ class ActivityPatch(BaseModel):
     output_deliverable: Optional[str] = Field(default=None, max_length=1000)
     deadline: Optional[date] = None
     response_rate_fillable: Optional[bool] = None
+    rate_ipcr: Optional[bool] = None
+    rate_field_awards: Optional[bool] = None
+    fa_category: Optional[str] = Field(default=None, max_length=32)
 
 class SubmissionUpsert(BaseModel):
     actual_submission: Optional[str] = Field(default=None, max_length=10)  # YYYY-MM-DD, or "" to clear
@@ -817,6 +837,64 @@ class PapActivityTemplate(BaseModel):
     output_deliverable: str = Field(min_length=1, max_length=1000)
     deadline: date
     response_rate_fillable: bool = False
+    rate_ipcr: bool = False
+    rate_field_awards: bool = False
+    fa_category: Optional[str] = Field(default=None, max_length=32)
+
+class YearActivityRow(PapActivityTemplate):
+    """One row of the whole-year import: an activity plus the name of the PAP it belongs to."""
+    pap_name: str = Field(min_length=1, max_length=255)
+
+class ActivityYearImport(BaseModel):
+    year: int
+    rows: List[YearActivityRow] = Field(max_length=5000)
+
+class RatingReleaseUpdate(BaseModel):
+    released: bool
+
+# Field Awards categories. An activity rated for Field Awards belongs to exactly one.
+FA_CATEGORIES = ["Household", "Agri", "Establishment", "Censuses", "CBMS"]
+
+def _clean_rating_type(rate_ipcr, rate_field_awards, fa_category):
+    """Normalises an activity's rating type. Field Awards needs one known category;
+    without Field Awards the category is cleared. Returns (ipcr, fa, category)."""
+    ipcr = bool(rate_ipcr)
+    fa = bool(rate_field_awards)
+    if not fa:
+        return ipcr, False, None
+    wanted = (fa_category or "").strip().lower()
+    match = next((c for c in FA_CATEGORIES if c.lower() == wanted), None)
+    if not match:
+        raise HTTPException(
+            status_code=400,
+            detail="Choose a Field Awards category: " + ", ".join(FA_CATEGORIES) + ".",
+        )
+    return ipcr, True, match
+
+def _insert_activity(db, pap_id: str, act, deadline=None) -> str:
+    """Adds one activity to a PAP and returns its id. `act` is a PapActivityTemplate,
+    ActivityCreate or a pap_monitoring row; `deadline` overrides its deadline."""
+    ipcr, fa, category = _clean_rating_type(
+        getattr(act, "rate_ipcr", False),
+        getattr(act, "rate_field_awards", False),
+        getattr(act, "fa_category", None),
+    )
+    act_id = str(uuid.uuid4())
+    db.execute(text("""
+        INSERT INTO pap_monitoring
+        (id, pap_id, activity_type, quarter, month, output_deliverable, deadline, response_rate_fillable,
+         rate_ipcr, rate_field_awards, fa_category)
+        VALUES (:id, :pap_id, :activity_type, :quarter, :month, :output_deliverable, :deadline, :rfill,
+                :ipcr, :fa, :category)
+    """), {
+        "id": act_id, "pap_id": pap_id,
+        "activity_type": act.activity_type, "quarter": act.quarter, "month": act.month,
+        "output_deliverable": act.output_deliverable,
+        "deadline": deadline if deadline is not None else act.deadline,
+        "rfill": act.response_rate_fillable,
+        "ipcr": ipcr, "fa": fa, "category": category,
+    })
+    return act_id
 
 PAP_SERVICES = [
     "NATIONAL CENSUSES SERVICE",
@@ -1258,24 +1336,14 @@ def create_pap(body: PapCreate, request: Request, user=Depends(verify_session), 
         db.execute(text("INSERT INTO paps (id, name, service, year) VALUES (:id, :name, :service, :year)"),
                    {"id": pap_id, "name": body.name, "service": service, "year": year})
         for out in body.outputs:
-            act_id = str(uuid.uuid4())
-            db.execute(text("""
-                INSERT INTO pap_monitoring
-                (id, pap_id, activity_type, quarter, month, output_deliverable, deadline, response_rate_fillable)
-                VALUES (:id, :pap_id, :activity_type, :quarter, :month, :output_deliverable, :deadline, :rfill)
-            """), {
-                "id": act_id, "pap_id": pap_id,
-                "activity_type": out.activity_type,
-                "quarter": out.quarter,
-                "month": out.month,
-                "output_deliverable": out.output_deliverable,
-                "deadline": out.deadline,
-                "rfill": out.response_rate_fillable,
-            })
+            _insert_activity(db, pap_id, out)
         db.commit()
         pap_row = db.execute(text("SELECT * FROM paps WHERE id = :id"), {"id": pap_id}).fetchone()
         audit(db, "pap.created", actor=user, target=body.name, request=request)
         return {"success": True, "data": dict(pap_row._mapping)}
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         raise server_error("Error creating PAP", e)
@@ -1349,22 +1417,15 @@ def get_monitoring(
 def add_activity(activity: ActivityCreate, request: Request, user=Depends(verify_session), db: Session = Depends(get_db)):
     if user.portal_role not in ("SuperAdmin", "RSSO"):
         raise HTTPException(status_code=403, detail="Only SuperAdmin or RSSO can add activities.")
-    new_id = str(uuid.uuid4())
     try:
-        db.execute(text("""
-            INSERT INTO pap_monitoring
-            (id, pap_id, activity_type, quarter, month, output_deliverable, deadline, response_rate_fillable)
-            VALUES (:id, :pap_id, :activity_type, :quarter, :month, :output_deliverable, :deadline, :rfill)
-        """), {
-            "id": new_id, "pap_id": activity.pap_id,
-            "activity_type": activity.activity_type, "quarter": activity.quarter,
-            "month": activity.month, "output_deliverable": activity.output_deliverable,
-            "deadline": activity.deadline, "rfill": activity.response_rate_fillable,
-        })
+        new_id = _insert_activity(db, activity.pap_id, activity)
         db.commit()
         row = db.execute(text("SELECT * FROM pap_monitoring WHERE id = :id"), {"id": new_id}).fetchone()
         audit(db, "activity.added", actor=user, target=activity.pap_id, request=request)
         return {"success": True, "data": dict(row._mapping)}
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         raise server_error("Error creating activity", e)
@@ -1378,25 +1439,52 @@ def add_activities_bulk(body: ActivityBulkCreate, request: Request, user=Depends
     created = []
     try:
         for act in body.activities:
-            act_id = str(uuid.uuid4())
-            db.execute(text("""
-                INSERT INTO pap_monitoring
-                (id, pap_id, activity_type, quarter, month, output_deliverable, deadline, response_rate_fillable)
-                VALUES (:id, :pap_id, :activity_type, :quarter, :month, :output_deliverable, :deadline, :rfill)
-            """), {
-                "id": act_id, "pap_id": body.pap_id,
-                "activity_type": act.activity_type, "quarter": act.quarter,
-                "month": act.month, "output_deliverable": act.output_deliverable,
-                "deadline": act.deadline, "rfill": act.response_rate_fillable,
-            })
-            created.append(act_id)
+            created.append(_insert_activity(db, body.pap_id, act))
         db.commit()
         rows = db.execute(text("SELECT * FROM pap_monitoring WHERE pap_id = :pap_id ORDER BY deadline"), {"pap_id": body.pap_id}).fetchall()
         audit(db, "activity.imported", actor=user, target=body.pap_id, request=request)
         return {"success": True, "count": len(created), "data": [dict(r._mapping) for r in rows]}
+    except HTTPException:
+        db.rollback()
+        raise
     except Exception as e:
         db.rollback()
         raise server_error("Error importing activities", e)
+
+@app.post("/api/monitoring/bulk-year")
+def import_activities_for_year(body: ActivityYearImport, request: Request, user=Depends(verify_session), db: Session = Depends(get_db)):
+    """
+    Whole-year import: each row names its PAP. Rows are matched to that year's PAPs by
+    name (ignoring case and extra spaces). If any row names a PAP that isn't in the year,
+    or has an invalid rating type, nothing is imported.
+    """
+    if user.portal_role not in ("SuperAdmin", "RSSO"):
+        raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can import activities.")
+    year = _clean_year(body.year)
+    if not body.rows:
+        raise HTTPException(status_code=400, detail="No activities provided.")
+    paps = db.execute(text("SELECT id, name FROM paps WHERE year = :y"), {"y": year}).fetchall()
+    by_name = {" ".join((p.name or "").split()).lower(): p.id for p in paps}
+    unknown = sorted({r.pap_name.strip() for r in body.rows
+                      if " ".join(r.pap_name.split()).lower() not in by_name})
+    if unknown:
+        shown = ", ".join(unknown[:10]) + (f" and {len(unknown) - 10} more" if len(unknown) > 10 else "")
+        raise HTTPException(status_code=400, detail=f"These PAPs aren't in {year}: {shown}. Add them first or fix the names.")
+    per_pap = {}
+    try:
+        for row in body.rows:
+            pap_id = by_name[" ".join(row.pap_name.split()).lower()]
+            _insert_activity(db, pap_id, row)
+            per_pap[pap_id] = per_pap.get(pap_id, 0) + 1
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        raise server_error("Error importing activities", e)
+    audit(db, "activity.imported", actor=user, target=f"{year} ({len(body.rows)} activities)", request=request)
+    return {"success": True, "count": len(body.rows), "paps": len(per_pap)}
 
 @app.patch("/api/monitoring/{id}")
 def patch_activity_template(id: str, body: ActivityPatch, request: Request, user=Depends(verify_session), db: Session = Depends(get_db)):
@@ -1411,6 +1499,19 @@ def patch_activity_template(id: str, body: ActivityPatch, request: Request, user
         "quarter": body.quarter,
         "month": body.month,
     }.items() if v is not None}
+    # Rating type: merge what was sent with what is stored, then check the combination.
+    if body.rate_ipcr is not None or body.rate_field_awards is not None or body.fa_category is not None:
+        current = db.execute(
+            text("SELECT rate_ipcr, rate_field_awards, fa_category FROM pap_monitoring WHERE id = :id"), {"id": id}
+        ).fetchone()
+        if not current:
+            raise HTTPException(status_code=404, detail="Activity not found")
+        ipcr, fa, category = _clean_rating_type(
+            current.rate_ipcr if body.rate_ipcr is None else body.rate_ipcr,
+            current.rate_field_awards if body.rate_field_awards is None else body.rate_field_awards,
+            current.fa_category if body.fa_category is None else body.fa_category,
+        )
+        fields.update({"rate_ipcr": ipcr, "rate_field_awards": fa, "fa_category": category})
     if not fields:
         raise HTTPException(status_code=400, detail="No fields to update")
     set_clause = ", ".join(f"{k} = :{k}" for k in fields)
@@ -1469,13 +1570,21 @@ def get_submissions(
             WHERE pm.pap_id = :pap_id
         """), {"pap_id": pap_id}).fetchall()
     else:
-        # PSO sees only their office
+        # PSO sees only their office, and ratings only once RSSO releases the PAP's year.
         rows = db.execute(text("""
             SELECT ps.*
             FROM pap_submissions ps
             JOIN pap_monitoring pm ON ps.pap_monitoring_id = pm.id
             WHERE pm.pap_id = :pap_id AND ps.office = :office
         """), {"pap_id": pap_id, "office": user.office}).fetchall()
+        pap = db.execute(text("SELECT year FROM paps WHERE id = :id"), {"id": pap_id}).fetchone()
+        if not (pap and _ratings_released(db, pap.year)):
+            out = []
+            for r in rows:
+                d = dict(r._mapping)
+                d["rating_quantity"] = None
+                out.append(d)
+            return out
     return [dict(r._mapping) for r in rows]
 
 @app.put("/api/submissions/{activity_id}/{office}")
@@ -1624,20 +1733,7 @@ def copy_paps_to_year(body: PapCopyYear, request: Request, user=Depends(verify_s
             )
             acts = db.execute(text("SELECT * FROM pap_monitoring WHERE pap_id = :pid"), {"pid": pap.id}).fetchall()
             for act in acts:
-                db.execute(text("""
-                    INSERT INTO pap_monitoring
-                    (id, pap_id, activity_type, quarter, month, output_deliverable, deadline, response_rate_fillable)
-                    VALUES (:id, :pap_id, :activity_type, :quarter, :month, :output_deliverable, :deadline, :rfill)
-                """), {
-                    "id": str(uuid.uuid4()),
-                    "pap_id": new_pap_id,
-                    "activity_type": act.activity_type,
-                    "quarter": act.quarter,
-                    "month": act.month,
-                    "output_deliverable": act.output_deliverable,
-                    "deadline": _shift_years(act.deadline, shift),
-                    "rfill": act.response_rate_fillable,
-                })
+                _insert_activity(db, new_pap_id, act, deadline=_shift_years(act.deadline, shift))
                 activities_copied += 1
             db.execute(text("""
                 INSERT INTO pap_focal_persons (pap_id, office, focal_id, alternate_id)
@@ -1695,12 +1791,18 @@ def set_pap_focal_persons(
     pap_id: str,
     office: str,
     body: FocalAssignment,
-    request: Request, user=Depends(verify_superadmin),
+    request: Request, user=Depends(verify_session),
     db: Session = Depends(get_db),
 ):
-    """Set (or clear) the focal and alternate for one province of a PAP. SuperAdmin/RSSO only."""
+    """Set (or clear) the focal and alternate for one province of a PAP.
+    SuperAdmin/RSSO: any province. PSO: their own province only."""
     if office not in PSO_OFFICES:
         raise HTTPException(status_code=400, detail=f"Unknown province: {office}")
+    if user.portal_role == "PSO":
+        if user.office != office:
+            raise HTTPException(status_code=403, detail="PSO accounts can only set focal persons for their own province.")
+    elif user.portal_role not in ("SuperAdmin", "RSSO"):
+        raise HTTPException(status_code=403, detail="Permission denied.")
     if not db.execute(text("SELECT id FROM paps WHERE id = :id"), {"id": pap_id}).fetchone():
         raise HTTPException(status_code=404, detail="PAP not found")
 
@@ -1915,6 +2017,42 @@ def compute_ratings(paps, activities, submissions, focal_rows, offices, today):
 
     return {"offices": office_summary, "projects": projects, "focal_persons": focal_persons}
 
+def _ratings_released(db, year) -> bool:
+    """Whether RSSO has released this PAP year's ratings to PSO accounts."""
+    if year is None:
+        return False
+    row = db.execute(text("SELECT released FROM rating_release WHERE year = :y"), {"y": int(year)}).fetchone()
+    return bool(row and row.released)
+
+def _released_years(db) -> list:
+    return sorted(
+        (int(r.year) for r in db.execute(text("SELECT year FROM rating_release WHERE released = TRUE")).fetchall()),
+        reverse=True,
+    )
+
+@app.get("/api/ratings/release")
+def get_rating_release(user=Depends(verify_session), db: Session = Depends(get_db)):
+    """PAP years whose ratings PSO accounts can see."""
+    return {"released_years": _released_years(db)}
+
+@app.put("/api/ratings/release/{year}")
+def set_rating_release(year: int, body: RatingReleaseUpdate, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+    """Show (released=true) or hide a year's ratings from PSO accounts. SuperAdmin/RSSO only."""
+    year = _clean_year(year)
+    try:
+        exists = db.execute(text("SELECT 1 FROM rating_release WHERE year = :y"), {"y": year}).fetchone()
+        params = {"y": year, "r": body.released, "by": user.id}
+        if exists:
+            db.execute(text("UPDATE rating_release SET released = :r, updated_by = :by WHERE year = :y"), params)
+        else:
+            db.execute(text("INSERT INTO rating_release (year, released, updated_by) VALUES (:y, :r, :by)"), params)
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise server_error("Error saving the ratings setting", e)
+    audit(db, "ratings.released" if body.released else "ratings.hidden", actor=user, target=str(year), request=request)
+    return {"success": True, "year": year, "released": body.released, "released_years": _released_years(db)}
+
 @app.get("/api/ratings")
 def get_ratings(year: Optional[int] = None, user=Depends(verify_session), db: Session = Depends(get_db)):
     """
@@ -1926,14 +2064,16 @@ def get_ratings(year: Optional[int] = None, user=Depends(verify_session), db: Se
     year_info = _pap_years(db)
     year = year or year_info["default_year"]
 
+    released_years = _released_years(db)
     if user.portal_role in ("SuperAdmin", "RSSO"):
         offices = list(PSO_OFFICES)
-    elif user.office in PSO_OFFICES:
-        offices = [user.office]
+        years = sorted(set(year_info["years"]) | {year}, reverse=True)
     else:
-        offices = []
-
-    years = sorted(set(year_info["years"]) | {year}, reverse=True)
+        # PSO accounts only see years RSSO has released.
+        if year not in released_years:
+            raise HTTPException(status_code=403, detail=f"Ratings for {year} haven't been released yet.")
+        offices = [user.office] if user.office in PSO_OFFICES else []
+        years = released_years
 
     # Everything in a PAP counts toward the PAP's year, whatever the deadline dates.
     paps = [dict(r._mapping) for r in db.execute(
@@ -1965,6 +2105,7 @@ def get_ratings(year: Optional[int] = None, user=Depends(verify_session), db: Se
         "years": years,
         "as_of": today.isoformat(),
         "missing_activity_rating": MISSING_ACTIVITY_RATING,
+        "released": year in released_years,
     })
     return result
 
