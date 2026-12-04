@@ -231,6 +231,8 @@ export async function upsertSubmission(
   activityId: string,
   office: string,
   patch: {
+    /** Actual start and end dates go together; "" clears them. */
+    actual_start?: string | null;
     actual_submission?: string | null;
     pso_remarks?: string | null;
     response_rate?: number | null;

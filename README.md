@@ -16,13 +16,28 @@ Projects), year-end ratings, trainings, leave schedule and division links.
 |---|---|
 | 00 Dashboard | Latest announcements, plus staff count, pending leave requests, activities no province has submitted yet, and upcoming trainings. PSO accounts see their own province's staff count and PAP progress instead. |
 | 01 Personnel Directory | Staff list for the whole region with office, role and status, filterable by office and exportable to CSV. SuperAdmin adds, edits and imports staff (CSV or Excel). |
-| 02 PAP Monitoring | One year at a time (year dropdown), with PAPs grouped by Service. Each PAP card lists its focal person per province (a PSO account sees its own province only). Each PAP has a tab per province where the province records submissions and the province's focal person and alternate are shown; RSSO can set them for any province and a PSO account for its own. RSSO also gets the switch that shows or hides the year's ratings from PSO accounts. |
+| 02 PAP Monitoring | One year at a time (year dropdown), with PAPs grouped by Service. Each PAP card lists its regional focal person, then its focal person per province (a PSO account sees its own province only). Each PAP has a tab per province where the province records submissions and the province's focal person and alternate are shown; RSSO can set them for any province and a PSO account for its own. RSSO also gets the switch that shows or hides the year's ratings from PSO accounts. |
 | 04 Trainings | Upcoming and past trainings, sign-ups, materials links and attendance. |
 | 05 Leave Schedule | Leave requests and approvals. A person's status follows their approved leaves, by date. |
 | 06 Comms & Announcements | Announcements for everyone or for selected offices, with optional link and pinning. SuperAdmin and RSSO post, edit and delete; everyone else sees the ones meant for them. The latest three show on the Dashboard. |
 | 07 Links & Resources | Division links by category. |
 | 08 PAP Ratings | Hidden while the Field Awards ratings are built (see Ratings below). |
-| PAP Configuration | SuperAdmin and RSSO only, one year at a time: create PAPs, set their Service, add activities (or import them from Excel), choose what each activity is rated for, assign focal persons per province, and copy a year's PAPs into the next. |
+| PAP Configuration | SuperAdmin and RSSO only, one year at a time: create PAPs, set their Service, add activities (or import them from Excel), choose what each activity is rated for, put activities in order within their period (drag the handle, or use its up/down arrows), assign the regional focal person and the focal persons per province, and copy a year's PAPs into the next. |
+
+### Due dates and actual dates
+
+Each activity has a **due** start and end date, and each province's submission an
+**actual** start and end date. Start and end are both required and may be the same
+day (a report due 3 March 2026 has 3 March 2026 as both). Status, lateness and
+ratings use the end dates only. The Excel import takes *Start Date* and *End Date*
+columns; a column named *Deadline* still works as the end date.
+
+### Focal persons
+
+Each PAP has a **regional** focal person and alternate, chosen from regional-office
+staff (ORD, CRASD, SOCD) and set only by RSSO or SuperAdmin, and a focal person and
+alternate **per province**, set by RSSO or SuperAdmin, or by a PSO account for its
+own province.
 
 ### What each activity is rated for
 

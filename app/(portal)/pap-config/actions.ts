@@ -18,6 +18,9 @@ export interface ActivityTemplateItem {
   quarter?: string | null;
   month?: string | null;
   output_deliverable: string;
+  /** Due start date; may equal the deadline. */
+  start_date: string;
+  /** Due end date. */
   deadline: string;
   response_rate_fillable: boolean;
   rate_ipcr?: boolean;
@@ -43,6 +46,7 @@ export interface AddActivityPayload {
   quarter?: string | null;
   month?: string | null;
   output_deliverable: string;
+  start_date: string;
   deadline: string;
   response_rate_fillable: boolean;
   rate_ipcr?: boolean;
@@ -55,6 +59,7 @@ export interface UpdateActivityPayload {
   quarter?: string | null;
   month?: string | null;
   output_deliverable?: string;
+  start_date?: string;
   deadline?: string;
   response_rate_fillable?: boolean;
   rate_ipcr?: boolean;
@@ -192,6 +197,27 @@ export async function importActivitiesForYear(
     revalidatePath("/monitoring/[papId]", "page");
     revalidatePath("/ratings");
     return { success: true, count: data.count, paps: data.paps };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+/** Save the order of a PAP's activities: every activity id of the PAP, in order. */
+export async function reorderActivities(
+  papId: string,
+  ids: string[]
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${backendUrl}/api/paps/${papId}/activity-order`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ ids }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { success: false, error: data.detail || "Failed to save the order" };
+    revalidatePath("/monitoring/[papId]", "page");
+    return { success: true };
   } catch (err: any) {
     return { success: false, error: err.message };
   }

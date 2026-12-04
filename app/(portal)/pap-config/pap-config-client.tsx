@@ -9,8 +9,9 @@ import {
   FileSpreadsheet, Upload, Download, UserCheck, Copy,
 } from "lucide-react";
 import type { Pap, PortalRole, ActivityType, PapActivity, FocalAssignment, StaffOption, RatingType } from "@/lib/types";
-import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, ratingTypeProblem } from "@/lib/types";
+import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, ratingTypeProblem, fmtDateRange, REGIONAL_FOCAL } from "@/lib/types";
 import { RatingTypePicker, RatingTypeBadges } from "@/components/rating-type";
+import SortableList from "@/components/sortable-list";
 import FocalPersonsModal from "./focal-persons-modal";
 import CopyPapsDialog from "./copy-paps-dialog";
 import { Dialog, DialogActions, FormError } from "@/components/dialog";
@@ -26,6 +27,7 @@ import {
   getPapsForYear,
   importActivitiesForYear,
   getPapConfigOverview,
+  reorderActivities,
 } from "./actions";
 import type { PapWithDetails, ActivityTemplateItem } from "./actions";
 
@@ -35,7 +37,8 @@ const TEMPLATE_HEADERS = [
   "Month",
   "Quarter",
   "Output / Deliverable",
-  "Deadline",
+  "Start Date",
+  "End Date",
   "Requires Response Rate",
   "IPCR",
   "Field Awards",
@@ -55,7 +58,7 @@ export function downloadActivityTemplate(options?: { year: number; papNames: str
   const ws = XLSX.utils.aoa_to_sheet([headers]);
   ws["!cols"] = [
     ...(forYear ? [{ wch: 40 }] : []),
-    { wch: 20 }, { wch: 14 }, { wch: 10 }, { wch: 50 }, { wch: 14 }, { wch: 24 },
+    { wch: 20 }, { wch: 14 }, { wch: 10 }, { wch: 50 }, { wch: 14 }, { wch: 14 }, { wch: 24 },
     { wch: 8 }, { wch: 14 }, { wch: 22 },
   ];
 
@@ -78,7 +81,18 @@ export function downloadActivityTemplate(options?: { year: number; papNames: str
     ],
     ["Quarter", "If Quarterly", "Q1, Q2, Q3, Q4", "Which quarter (e.g. Q1 or First Quarter)"],
     ["Output / Deliverable", "Yes", "Text (e.g. Weekly Status Report - 1st Week)", "The full description or title of the deliverable"],
-    ["Deadline", "Yes", "YYYY-MM-DD (e.g. 2026-03-15) or a normal Excel date", "Target submission date"],
+    [
+      "Start Date",
+      "Yes",
+      "YYYY-MM-DD (e.g. 2026-03-03) or a normal Excel date",
+      "When the deliverable is due to start. Use the End Date too if it is a single day.",
+    ],
+    [
+      "End Date",
+      "Yes",
+      "YYYY-MM-DD (e.g. 2026-03-03) or a normal Excel date",
+      "The deadline. Timeliness is counted from this date. (A column named Deadline also works.)",
+    ],
     ["Requires Response Rate", "No", "Yes or No", "Yes if provinces must enter a response rate (%)"],
     ["IPCR", "No", "Yes or No", "Yes if this activity counts toward the IPCR rating"],
     ["Field Awards", "No", "Yes or No", "Yes if this activity counts toward the Field Awards rating"],
@@ -192,6 +206,76 @@ function getActivityQuarter(act: PapActivity): string {
 }
 
 // ── Activity Row Item in builder ─────────────────────────────────────────────
+/**
+ * Due start and end dates of a deliverable. Both are required; they may be the
+ * same day. Picking an end date while the start is empty fills the start with it.
+ */
+function DueDates({
+  start,
+  end,
+  onStart,
+  onEnd,
+  disabled,
+}: {
+  start: string;
+  end: string;
+  onStart: (v: string) => void;
+  onEnd: (v: string) => void;
+  disabled?: boolean;
+}) {
+  const inputCls =
+    "w-full rounded-md border border-border bg-background pl-8 pr-3 py-1.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/20 transition-all font-body disabled:opacity-50";
+  const labelCls = "block text-[10px] font-mono uppercase tracking-wider text-ink-700 mb-1";
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div>
+        <label className={labelCls}>
+          Start date <span className="text-warm">*</span>
+        </label>
+        <div className="relative">
+          <Calendar size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400 pointer-events-none" />
+          <input
+            type="date"
+            value={start}
+            max={end || undefined}
+            onChange={(e) => onStart(e.target.value)}
+            required
+            disabled={disabled}
+            className={inputCls}
+          />
+        </div>
+      </div>
+      <div>
+        <label className={labelCls}>
+          End date (deadline) <span className="text-warm">*</span>
+        </label>
+        <div className="relative">
+          <Calendar size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400 pointer-events-none" />
+          <input
+            type="date"
+            value={end}
+            min={start || undefined}
+            onChange={(e) => {
+              onEnd(e.target.value);
+              if (!start && e.target.value) onStart(e.target.value);
+            }}
+            required
+            disabled={disabled}
+            className={inputCls}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Why a due date range can't be saved, or null. */
+function dueDatesProblem(start: string, end: string): string | null {
+  if (!start || !end) return "Enter both the start and end dates (they may be the same day).";
+  if (start > end) return "The start date must be on or before the end date.";
+  return null;
+}
+
 function BuilderActivityRow({
   index,
   item,
@@ -233,22 +317,14 @@ function BuilderActivityRow({
         />
       </div>
 
+      <DueDates
+        start={item.start_date}
+        end={item.deadline}
+        onStart={(v) => onChange("start_date", v)}
+        onEnd={(v) => onChange("deadline", v)}
+      />
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-        <div>
-          <label className="block text-[10px] font-mono uppercase tracking-wider text-ink-700 mb-1">
-            Deadline <span className="text-warm">*</span>
-          </label>
-          <div className="relative">
-            <Calendar size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400 pointer-events-none" />
-            <input
-              type="date"
-              value={item.deadline}
-              onChange={(e) => onChange("deadline", e.target.value)}
-              required
-              className="w-full rounded-md border border-border bg-background pl-8 pr-3 py-1.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/20 transition-all font-body"
-            />
-          </div>
-        </div>
 
         <div>
           <label className="block text-[10px] font-mono uppercase tracking-wider text-ink-700 mb-1">
@@ -320,6 +396,7 @@ function AddPapModal({
       month: "January",
       quarter: null,
       output_deliverable: "",
+      start_date: "",
       deadline: "",
       response_rate_fillable: false,
     },
@@ -340,6 +417,7 @@ function AddPapModal({
               month: activeMonth,
               quarter: null,
               output_deliverable: "",
+              start_date: "",
               deadline: "",
               response_rate_fillable: false,
             },
@@ -352,6 +430,7 @@ function AddPapModal({
               month: null,
               quarter: activeQuarter,
               output_deliverable: "",
+              start_date: "",
               deadline: "",
               response_rate_fillable: false,
             },
@@ -364,6 +443,7 @@ function AddPapModal({
               month: null,
               quarter: null,
               output_deliverable: "",
+              start_date: "",
               deadline: "",
               response_rate_fillable: false,
             },
@@ -380,6 +460,7 @@ function AddPapModal({
       month: type === "monthly" ? periodValue || activeMonth : null,
       quarter: type === "quarterly" ? periodValue || activeQuarter : null,
       output_deliverable: "",
+      start_date: "",
       deadline: "",
       response_rate_fillable: false,
     };
@@ -407,12 +488,17 @@ function AddPapModal({
     }
 
     const incompleteIdx = activeOutputs.findIndex(
-      (o) => !o.output_deliverable.trim() || !o.deadline
+      (o) => !o.output_deliverable.trim() || !o.deadline || !o.start_date
     );
     if (incompleteIdx >= 0) {
       const inc = activeOutputs[incompleteIdx];
       const periodLabel = inc.month ? ` (${inc.month})` : inc.quarter ? ` (${inc.quarter})` : "";
-      return fail(`Deliverable #${incompleteIdx + 1}${periodLabel} is missing a description or deadline.`);
+      return fail(`Deliverable #${incompleteIdx + 1}${periodLabel} is missing a description, start date or end date.`);
+    }
+
+    const badRangeIdx = activeOutputs.findIndex((o) => dueDatesProblem(o.start_date, o.deadline));
+    if (badRangeIdx >= 0) {
+      return fail(`Deliverable #${badRangeIdx + 1}: the start date must be on or before the end date.`);
     }
 
     const noCategoryIdx = activeOutputs.findIndex((o) => ratingTypeProblem(o));
@@ -439,8 +525,10 @@ function AddPapModal({
             quarter: o.quarter || null,
             month: o.month || null,
             output_deliverable: o.output_deliverable,
+            start_date: o.start_date,
             deadline: o.deadline,
             response_rate_fillable: o.response_rate_fillable,
+            sort_order: null,
             rate_ipcr: !!o.rate_ipcr,
             rate_field_awards: !!o.rate_field_awards,
             fa_category: o.fa_category ?? null,
@@ -755,6 +843,7 @@ function AddActivityToPapModal({
   const [month, setMonth] = useState<string>("January");
   const [quarter, setQuarter] = useState<string>("Q1");
   const [deliverable, setDeliverable] = useState("");
+  const [startDate, setStartDate] = useState("");
   const [deadline, setDeadline] = useState("");
   const [responseRateFillable, setResponseRateFillable] = useState(false);
   const [ratingType, setRatingType] = useState<RatingType>({
@@ -767,7 +856,7 @@ function AddActivityToPapModal({
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    const problem = ratingTypeProblem(ratingType);
+    const problem = dueDatesProblem(startDate, deadline) ?? ratingTypeProblem(ratingType);
     if (problem) return fail(problem);
     const res = await run(() => addActivityToPap({
       pap_id: pap.id,
@@ -775,6 +864,7 @@ function AddActivityToPapModal({
       month: activityType === "monthly" ? month : null,
       quarter: activityType === "quarterly" ? quarter : null,
       output_deliverable: deliverable.trim(),
+      start_date: startDate,
       deadline,
       response_rate_fillable: responseRateFillable,
       ...ratingType,
@@ -846,19 +936,7 @@ function AddActivityToPapModal({
         />
       </div>
 
-      {/* Deadline */}
-      <div>
-        <label className="block text-[10px] font-mono uppercase tracking-wider text-ink-700 mb-1">
-          Deadline <span className="text-warm">*</span>
-        </label>
-        <input
-          type="date"
-          value={deadline}
-          onChange={(e) => setDeadline(e.target.value)}
-          required
-          className={inputCls}
-        />
-      </div>
+      <DueDates start={startDate} end={deadline} onStart={setStartDate} onEnd={setDeadline} disabled={loading} />
 
       {/* Response Rate Toggle */}
       <div className="border border-border rounded-md p-3.5 bg-accent-50/20">
@@ -895,6 +973,7 @@ function EditActivityModal({
   const [month, setMonth] = useState<string>(activity.month || "January");
   const [quarter, setQuarter] = useState<string>(activity.quarter || "Q1");
   const [deliverable, setDeliverable] = useState(activity.output_deliverable);
+  const [startDate, setStartDate] = useState(activity.start_date || activity.deadline);
   const [deadline, setDeadline] = useState(activity.deadline);
   const [responseRateFillable, setResponseRateFillable] = useState(activity.response_rate_fillable);
   const [ratingType, setRatingType] = useState<RatingType>({
@@ -907,13 +986,14 @@ function EditActivityModal({
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    const problem = ratingTypeProblem(ratingType);
+    const problem = dueDatesProblem(startDate, deadline) ?? ratingTypeProblem(ratingType);
     if (problem) return fail(problem);
     const res = await run(() => updateActivity(activity.id, {
       activity_type: activityType,
       month: activityType === "monthly" ? month : null,
       quarter: activityType === "quarterly" ? quarter : null,
       output_deliverable: deliverable.trim(),
+      start_date: startDate,
       deadline,
       response_rate_fillable: responseRateFillable,
       ...ratingType,
@@ -925,6 +1005,7 @@ function EditActivityModal({
           month: activityType === "monthly" ? month : null,
           quarter: activityType === "quarterly" ? quarter : null,
           output_deliverable: deliverable.trim(),
+          start_date: startDate,
           deadline,
           response_rate_fillable: responseRateFillable,
           ...ratingType,
@@ -992,18 +1073,7 @@ function EditActivityModal({
         />
       </div>
 
-      <div>
-        <label className="block text-[10px] font-mono uppercase tracking-wider text-ink-700 mb-1">
-          Deadline <span className="text-warm">*</span>
-        </label>
-        <input
-          type="date"
-          value={deadline}
-          onChange={(e) => setDeadline(e.target.value)}
-          required
-          className={inputCls}
-        />
-      </div>
+      <DueDates start={startDate} end={deadline} onStart={setStartDate} onEnd={setDeadline} disabled={loading} />
 
       <div className="border border-border rounded-md p-3.5 bg-accent-50/20">
         <label className="flex items-start gap-3 cursor-pointer">
@@ -1119,6 +1189,7 @@ interface ParsedActivityItem extends RatingType {
   quarter: string | null;
   month: string | null;
   output_deliverable: string;
+  start_date: string;
   deadline: string;
   response_rate_fillable: boolean;
   isValid: boolean;
@@ -1151,13 +1222,15 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
   const rawMonth = String(getVal(["Month", "Month Name", "Period Month"])).trim();
   const rawQuarter = String(getVal(["Quarter", "Quarter Name", "Period Quarter"])).trim();
   const rawOutput = String(getVal(["Output / Deliverable", "Output/Deliverable", "Deliverable", "Output", "Activity", "Activity Name", "Title"])).trim();
-  const rawDeadline = getVal(["Deadline", "Deadline Date", "Due Date", "Due"]);
+  const rawStart = getVal(["Start Date", "Due Start Date", "Start"]);
+  const rawDeadline = getVal(["End Date", "Due End Date", "Deadline", "Deadline Date", "Due Date", "Due", "End"]);
   const rawResp = getVal(["Requires Response Rate", "Response Rate", "Response Rate Required", "Response Rate (Yes/No)", "Response Rate (%)"]);
   const rawIpcr = getVal(["IPCR", "For IPCR", "IPCR Rating"]);
   const rawFa = getVal(["Field Awards", "For Field Awards", "Field Awards Rating", "FA"]);
   const rawCategory = String(getVal(["Field Awards Category", "FA Category", "Category"])).trim();
 
   const parsedDeadline = parseExcelDate(rawDeadline);
+  const parsedStart = parseExcelDate(rawStart);
 
   let activityType: ActivityType = "monthly";
   let month: string | null = null;
@@ -1188,7 +1261,10 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
     else if (!papKeys.has(papKey(rawPap))) errs.push(`No PAP named "${rawPap}" this year`);
   }
   if (!rawOutput) errs.push("Missing deliverable");
-  if (!parsedDeadline || !/^\d{4}-\d{2}-\d{2}$/.test(parsedDeadline)) errs.push("Invalid deadline");
+  const isIso = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
+  if (!parsedStart || !isIso(parsedStart)) errs.push(rawStart ? "Invalid start date" : "Missing start date");
+  if (!parsedDeadline || !isIso(parsedDeadline)) errs.push(rawDeadline ? "Invalid end date" : "Missing end date");
+  if (isIso(parsedStart) && isIso(parsedDeadline) && parsedStart > parsedDeadline) errs.push("Start date is after the end date");
   if (rateFieldAwards && !category) {
     errs.push(rawCategory ? `Unknown Field Awards category "${rawCategory}"` : "Missing Field Awards category");
   }
@@ -1199,6 +1275,7 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
     quarter,
     month,
     output_deliverable: rawOutput,
+    start_date: parsedStart,
     deadline: parsedDeadline,
     response_rate_fillable: isYes(rawResp),
     rate_ipcr: isYes(rawIpcr),
@@ -1284,6 +1361,7 @@ function ImportActivitiesModal({
       quarter: a.quarter,
       month: a.month,
       output_deliverable: a.output_deliverable,
+      start_date: a.start_date,
       deadline: a.deadline,
       response_rate_fillable: a.response_rate_fillable,
       rate_ipcr: a.rate_ipcr,
@@ -1421,7 +1499,7 @@ function ImportActivitiesModal({
                       </span>
                     )}
                     <span className="text-[10px] font-mono text-ink-400">
-                      Due: {fmtDate(item.deadline)}
+                      Due: {fmtDateRange(item.start_date, item.deadline)}
                     </span>
                     {item.response_rate_fillable && (
                       <span className="text-[9px] font-mono text-accent-600 bg-accent-50 px-1 py-0.5 rounded border border-accent/20">
@@ -1532,6 +1610,27 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
       );
     } else {
       alert(res.error || "Failed to delete activity.");
+    }
+  }
+
+  /**
+   * Save a new order for one period's deliverables. `groupIds` is that period's
+   * activities in their new order; the PAP's other activities keep their places.
+   * The list updates at once and goes back if saving fails.
+   */
+  async function handleReorder(papId: string, groupIds: string[]) {
+    const pap = paps.find((p) => p.id === papId);
+    if (!pap) return;
+    const inGroup = new Set(groupIds);
+    const byId = new Map(pap.activities.map((a) => [a.id, a]));
+    let next = 0;
+    const reordered = pap.activities.map((a) => (inGroup.has(a.id) ? byId.get(groupIds[next++])! : a));
+    const previous = pap.activities;
+    setPaps((prev) => prev.map((p) => (p.id === papId ? { ...p, activities: reordered } : p)));
+    const res = await reorderActivities(papId, reordered.map((a) => a.id));
+    if (!res.success) {
+      setPaps((prev) => prev.map((p) => (p.id === papId ? { ...p, activities: previous } : p)));
+      setPageError(res.error || "Could not save the new order. Please try again.");
     }
   }
 
@@ -1685,8 +1784,13 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                           • {pap.activities.length} total deliverable{pap.activities.length !== 1 ? "s" : ""}
                         </span>
                         {(() => {
-                          const assigned = focal.filter((f) => f.pap_id === pap.id && f.focal_id).length;
-                          const complete = assigned === PSO_OFFICES.length;
+                          const assigned = focal.filter(
+                            (f) => f.pap_id === pap.id && f.focal_id && f.office !== REGIONAL_FOCAL
+                          ).length;
+                          const hasRegional = focal.some(
+                            (f) => f.pap_id === pap.id && f.focal_id && f.office === REGIONAL_FOCAL
+                          );
+                          const complete = assigned === PSO_OFFICES.length && hasRegional;
                           return (
                             <span
                               className={`text-[9px] font-mono font-semibold px-2 py-0.5 rounded border ml-1 ${
@@ -1694,9 +1798,9 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                                   ? "bg-emerald-50 text-emerald-700 border-emerald-200/60"
                                   : "bg-ink/[0.03] text-ink-400 border-border"
                               }`}
-                              title="Provinces with a focal person assigned"
+                              title={`Regional focal person ${hasRegional ? "set" : "not set"}; provinces with a focal person: ${assigned} of ${PSO_OFFICES.length}`}
                             >
-                              Focal {assigned}/{PSO_OFFICES.length}
+                              Focal {hasRegional ? "R ✓ · " : "R – · "}{assigned}/{PSO_OFFICES.length}
                             </span>
                           );
                         })()}
@@ -1810,15 +1914,22 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                                         {m}
                                       </p>
                                       <div className="space-y-2 pl-3 border-l-2 border-blue-200">
-                                        {monthActs.map((act) => (
+                                        <SortableList
+                                          items={monthActs}
+                                          enabled
+                                          onReorder={(ids) => handleReorder(pap.id, ids)}
+                                          label={(a) => a.output_deliverable}
+                                          className="space-y-2"
+                                        >
+                                          {(act, handle) => (
                                           <div
-                                            key={act.id}
                                             className="flex flex-wrap items-center justify-between gap-2 text-xs py-2 px-3 bg-background border border-border/70 rounded-lg hover:border-accent/40 transition-all"
                                           >
+                                            {handle}
                                             <div className="flex-1 min-w-[200px]">
                                               <p className="font-medium text-ink leading-snug">{act.output_deliverable}</p>
                                               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] font-mono text-ink-400">
-                                                <span>Deadline: <strong className="text-ink">{fmtDate(act.deadline)}</strong></span>
+                                                <span>Due: <strong className="text-ink">{fmtDateRange(act.start_date, act.deadline)}</strong></span>
                                                 {act.response_rate_fillable && (
                                                   <span className="text-[9px] px-1.5 py-0.2 rounded bg-accent-50 text-accent-600 border border-accent/20 font-semibold">
                                                     Response Rate Required
@@ -1845,7 +1956,8 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                                               </button>
                                             </div>
                                           </div>
-                                        ))}
+                                        )}
+                                      </SortableList>
                                       </div>
                                     </div>
                                   );
@@ -1909,15 +2021,22 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                                         {qLabel}
                                       </p>
                                       <div className="space-y-2 pl-3 border-l-2 border-purple-200">
-                                        {qActs.map((act) => (
+                                        <SortableList
+                                          items={qActs}
+                                          enabled
+                                          onReorder={(ids) => handleReorder(pap.id, ids)}
+                                          label={(a) => a.output_deliverable}
+                                          className="space-y-2"
+                                        >
+                                          {(act, handle) => (
                                           <div
-                                            key={act.id}
                                             className="flex flex-wrap items-center justify-between gap-2 text-xs py-2 px-3 bg-background border border-border/70 rounded-lg hover:border-accent/40 transition-all"
                                           >
+                                            {handle}
                                             <div className="flex-1 min-w-[200px]">
                                               <p className="font-medium text-ink leading-snug">{act.output_deliverable}</p>
                                               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] font-mono text-ink-400">
-                                                <span>Deadline: <strong className="text-ink">{fmtDate(act.deadline)}</strong></span>
+                                                <span>Due: <strong className="text-ink">{fmtDateRange(act.start_date, act.deadline)}</strong></span>
                                                 {act.response_rate_fillable && (
                                                   <span className="text-[9px] px-1.5 py-0.2 rounded bg-accent-50 text-accent-600 border border-accent/20 font-semibold">
                                                     Response Rate Required
@@ -1944,7 +2063,8 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                                               </button>
                                             </div>
                                           </div>
-                                        ))}
+                                        )}
+                                      </SortableList>
                                       </div>
                                     </div>
                                   );
@@ -1983,17 +2103,25 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                             {/* One-time Items List */}
                             {isOneTimeOpen && (
                               <div className="p-3.5 space-y-2 bg-surface">
-                                {pap.activities
-                                  .filter((a) => a.activity_type === "one-time")
-                                  .map((act) => (
+                                {(() => {
+                                  const oneTimeActs = pap.activities.filter((a) => a.activity_type === "one-time");
+                                  return (
+                                <SortableList
+                                  items={oneTimeActs}
+                                  enabled
+                                  onReorder={(ids) => handleReorder(pap.id, ids)}
+                                  label={(a) => a.output_deliverable}
+                                  className="space-y-2"
+                                >
+                                  {(act, handle) => (
                                     <div
-                                      key={act.id}
                                       className="flex flex-wrap items-center justify-between gap-2 text-xs py-2 px-3 bg-background border border-border/70 rounded-lg hover:border-accent/40 transition-all"
                                     >
+                                      {handle}
                                       <div className="flex-1 min-w-[200px]">
                                         <p className="font-medium text-ink leading-snug">{act.output_deliverable}</p>
                                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] font-mono text-ink-400">
-                                          <span>Deadline: <strong className="text-ink">{fmtDate(act.deadline)}</strong></span>
+                                          <span>Due: <strong className="text-ink">{fmtDateRange(act.start_date, act.deadline)}</strong></span>
                                           {act.response_rate_fillable && (
                                             <span className="text-[9px] px-1.5 py-0.2 rounded bg-accent-50 text-accent-600 border border-accent/20 font-semibold">
                                               Response Rate Required
@@ -2020,7 +2148,10 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                                         </button>
                                       </div>
                                     </div>
-                                  ))}
+                                  )}
+                                </SortableList>
+                                );
+                                })()}
                               </div>
                             )}
                           </div>

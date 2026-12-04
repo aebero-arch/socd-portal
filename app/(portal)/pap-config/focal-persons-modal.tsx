@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { AlertCircle } from "lucide-react";
 import { Dialog, DialogActions } from "@/components/dialog";
-import { PSO_OFFICES } from "@/lib/types";
+import { PSO_OFFICES, REGIONAL_FOCAL, REGIONAL_STAFF_OFFICES } from "@/lib/types";
 import type { FocalAssignment, StaffOption } from "@/lib/types";
 import { saveFocalAssignment } from "./actions";
 
@@ -19,7 +19,7 @@ export default function FocalPersonsModal({
   staff,
   onClose,
   onSaved,
-  offices = PSO_OFFICES,
+  offices = [REGIONAL_FOCAL, ...PSO_OFFICES],
 }: {
   papId: string;
   papName: string;
@@ -27,7 +27,11 @@ export default function FocalPersonsModal({
   staff: StaffOption[];
   onClose: () => void;
   onSaved: (updated: FocalAssignment[]) => void;
-  /** Provinces to show. PSO accounts get only their own. Default: all five. */
+  /**
+   * Rows to show: provinces and/or REGIONAL_FOCAL (the regional pair, picked from
+   * RSSO staff). Default: the regional pair and all five provinces. PSO accounts
+   * get only their own province.
+   */
   offices?: readonly string[];
 }) {
   const initialRows: Record<string, Row> = {};
@@ -108,21 +112,24 @@ export default function FocalPersonsModal({
     >
       <div className="space-y-3">
         <div className="hidden sm:grid grid-cols-[1.1fr_1fr_1fr] gap-3 font-mono text-[10px] uppercase tracking-wider text-ink-400">
-          <span>Province</span>
+          <span>Office</span>
           <span>Focal person</span>
           <span>Alternate</span>
         </div>
         {offices.map((office) => {
-          const options = staff.filter((s) => s.office === office);
+          const regional = office === REGIONAL_FOCAL;
+          const options = staff.filter((s) =>
+            regional ? REGIONAL_STAFF_OFFICES.includes(s.office) : s.office === office
+          );
           const row = rows[office];
           return (
             <div key={office} className="border-b border-border/50 pb-3 last:border-0">
               <div className="grid grid-cols-1 sm:grid-cols-[1.1fr_1fr_1fr] gap-2 sm:gap-3 sm:items-center">
                 <div className="text-sm font-medium text-ink">
-                  {office}
+                  {regional ? "Regional (RSSO)" : office}
                   {options.length === 0 && (
                     <span className="block text-[11px] font-normal text-amber-700">
-                      No staff listed for this province yet
+                      No staff listed for this {regional ? "office" : "province"} yet
                     </span>
                   )}
                 </div>

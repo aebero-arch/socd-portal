@@ -7,6 +7,7 @@ import {
   RefreshCw, Edit2, CalendarDays, Calculator, Construction,
 } from "lucide-react";
 import type { Pap, PapActivity, PapSubmission, PortalRole } from "@/lib/types";
+import { fmtDateRange } from "@/lib/types";
 import { upsertSubmission, getActivities, getSubmissions } from "@/lib/monitoring-actions";
 import ResponseRateCalculator from "./response-rate-calculator";
 import { Dialog, DialogActions, FormError } from "@/components/dialog";
@@ -162,12 +163,6 @@ function groupActivitiesHierarchical(acts: PapActivity[]): CategoryGroup[] {
   return categories;
 }
 
-function fmtDate(iso: string | null) {
-  if (!iso) return "—";
-  const [y, m, d] = iso.split("-");
-  return `${m}/${d}/${y}`;
-}
-
 /** A rating cell while the criteria are being set up: "—" if the activity is rated for this type, else N/A. */
 function PendingRating({ applies, label }: { applies: boolean; label: string }) {
   if (!applies) {
@@ -194,19 +189,28 @@ function SubmissionEditModal({ activity, submission, office, userRole, onClose, 
   const isRSSO = userRole === "RSSO" || userRole === "SuperAdmin";
   const isPSO  = userRole === "PSO";
 
+  const [actualStart, setActualStart]           = useState(submission?.actual_start ?? submission?.actual_submission ?? "");
   const [actualSubmission, setActualSubmission] = useState(submission?.actual_submission ?? "");
   const [psoRemarks, setPsoRemarks]             = useState(submission?.pso_remarks ?? "");
   const [rssoRemarks, setRssoRemarks]           = useState(submission?.rsso_remarks ?? "");
   const [responseRate, setResponseRate]         = useState(
     submission?.response_rate != null ? String(submission.response_rate) : ""
   );
-  const { busy: saving, error, run } = useSaveStatus();
+  const { busy: saving, error, run, fail } = useSaveStatus();
   const [showCalculator, setShowCalculator] = useState(false);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    // Actual dates are a pair: both filled (they may be the same day) or both empty.
+    if (!!actualStart !== !!actualSubmission) {
+      return fail("Enter both the actual start and end dates, or clear both.");
+    }
+    if (actualStart && actualSubmission && actualStart > actualSubmission) {
+      return fail("The actual start date must be on or before the actual end date.");
+    }
     const patch: Parameters<typeof upsertSubmission>[2] = {};
-    patch.actual_submission = actualSubmission || null;
+    patch.actual_start = actualStart || "";
+    patch.actual_submission = actualSubmission || "";
     if (isPSO || isRSSO) {
       patch.pso_remarks = psoRemarks || null;
       if (activity.response_rate_fillable) {
@@ -235,21 +239,37 @@ function SubmissionEditModal({ activity, submission, office, userRole, onClose, 
         onSubmit={handleSave}
         footer={<DialogActions onCancel={onClose} busy={saving} label="Save changes" />}
       >
-        {/* Deadline context */}
+        {/* Due dates context */}
         <div className="flex items-center gap-3 bg-ink-50/40 border border-border rounded-md px-3 py-2 text-xs">
-          <span className="font-mono text-ink-400 uppercase tracking-wider text-[10px] shrink-0">Deadline</span>
-          <span className="font-mono text-ink font-semibold">{fmtDate(activity.deadline)}</span>
+          <span className="font-mono text-ink-400 uppercase tracking-wider text-[10px] shrink-0">Due</span>
+          <span className="font-mono text-ink font-semibold">{fmtDateRange(activity.start_date, activity.deadline)}</span>
         </div>
 
-        {/* Actual Submission — all roles */}
-        <div>
-          <label className={labelCls}>Actual Date of Submission</label>
-          <input
-            type="date"
-            value={actualSubmission}
-            onChange={(e) => setActualSubmission(e.target.value)}
-            className={inputCls}
-          />
+        {/* Actual dates — all roles. Both or neither; they may be the same day. */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className={labelCls}>Actual start date</label>
+            <input
+              type="date"
+              value={actualStart}
+              max={actualSubmission || undefined}
+              onChange={(e) => setActualStart(e.target.value)}
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Actual end date (submitted)</label>
+            <input
+              type="date"
+              value={actualSubmission}
+              min={actualStart || undefined}
+              onChange={(e) => {
+                setActualSubmission(e.target.value);
+                if (!actualStart && e.target.value) setActualStart(e.target.value);
+              }}
+              className={inputCls}
+            />
+          </div>
         </div>
 
         {/* PSO Remarks — PSO + RSSO/SuperAdmin */}
@@ -400,8 +420,8 @@ export default function ProvinceTab({
   });
 
   const baseHeaders = [
-    "Period", "Output / Deliverable", "Deadline",
-    "Actual Submission", "RSSO Remarks", "PSO Remarks", "Response Rate (%)"
+    "Period", "Output / Deliverable", "Due",
+    "Actual", "RSSO Remarks", "PSO Remarks", "Response Rate (%)"
   ];
   // Field Awards ratings come first; IPCR ratings are a later release, so their
   // column is off unless switched on. Both are empty until the criteria are added.
@@ -553,7 +573,7 @@ export default function ProvinceTab({
 
                           {/* Deadline */}
                           <td className="px-3 py-3 whitespace-nowrap">
-                            <span className="text-xs font-mono text-ink-400">{fmtDate(act.deadline)}</span>
+                            <span className="text-xs font-mono text-ink-400">{fmtDateRange(act.start_date, act.deadline)}</span>
                           </td>
 
                           {/* Actual Submission */}
@@ -563,7 +583,7 @@ export default function ProvinceTab({
                               if (sub?.actual_submission) {
                                 return (
                                   <span className={`text-xs font-mono font-medium ${state === "late" ? "text-orange-700" : "text-ink"}`}>
-                                    {fmtDate(sub.actual_submission)}
+                                    {fmtDateRange(sub.actual_start, sub.actual_submission)}
                                   </span>
                                 );
                               }

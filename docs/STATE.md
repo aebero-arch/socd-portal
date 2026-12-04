@@ -91,10 +91,29 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
   `lib/nav.ts`) until the Field Awards ratings are built; it will follow this
   switch again then.
 
+### Activity dates
+`backend/main.py` → `_insert_activity`, `_check_date_range`, `upsert_submission`
+
+- Due: `start_date` → `deadline` (end). Both required; start ≤ end.
+- Actual (per province): `actual_start` → `actual_submission` (end). Both set or
+  both empty; start ≤ end.
+- Status (`lib/deliverable.ts`) and ratings use the end dates only.
+- Rows from before Dec 2026 were filled on API start: start = end.
+
+### Activity order
+`backend/main.py` → `reorder_activities` (`PUT /api/paps/{id}/activity-order`) · `components/sortable-list.tsx`
+
+- `pap_monitoring.sort_order`, 0-based per PAP. New activities go last; imports
+  keep the file's order; copying a year keeps the order.
+- Pages group activities by period, so the order only matters within a month,
+  quarter or the one-time group, and the handle only moves an activity within it.
+
 ### Focal persons (per PAP, per province)
 `backend/main.py` → `set_pap_focal_persons`
 
 - SuperAdmin/RSSO set any province; a PSO account sets only its own.
+- The regional pair is stored with office `"Regional"`; only SuperAdmin/RSSO set
+  it, from regional-office staff (ORD, CRASD, SOCD).
 - Focal and alternate must be different people from that province.
 
 ### PAP year

@@ -322,6 +322,12 @@ def init_db():
                 ("pap_monitoring", "rate_ipcr",         "ALTER TABLE pap_monitoring ADD COLUMN rate_ipcr BOOLEAN NOT NULL DEFAULT FALSE"),
                 ("pap_monitoring", "rate_field_awards", "ALTER TABLE pap_monitoring ADD COLUMN rate_field_awards BOOLEAN NOT NULL DEFAULT FALSE"),
                 ("pap_monitoring", "fa_category",       "ALTER TABLE pap_monitoring ADD COLUMN fa_category VARCHAR(32) NULL"),
+                # Due dates are a range: start_date to deadline (the end date). Actual dates likewise:
+                # actual_start to actual_submission (the end date). Ratings use the end dates.
+                ("pap_monitoring", "start_date",        "ALTER TABLE pap_monitoring ADD COLUMN start_date DATE NULL"),
+                ("pap_submissions", "actual_start",     "ALTER TABLE pap_submissions ADD COLUMN actual_start DATE NULL"),
+                # Order of deliverables within their period, set by dragging in PAP Configuration.
+                ("pap_monitoring", "sort_order",        "ALTER TABLE pap_monitoring ADD COLUMN sort_order INT NULL"),
             ]
             for table, column, ddl in migrations:
                 exists = db.execute(text("""
@@ -350,6 +356,31 @@ def init_db():
                     db.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
                     db.commit()
                     print(f"Migration applied: dropped {table}.{column}", flush=True)
+
+            # Fill in what older rows lack. Each runs only while such rows remain.
+            # - A deliverable without a start date starts on its end date (deadline).
+            # - A submission without an actual start date started on its end date.
+            # - Deliverables without an order are numbered per PAP by deadline.
+            filled = db.execute(text(
+                "UPDATE pap_monitoring SET start_date = deadline WHERE start_date IS NULL AND deadline IS NOT NULL"
+            )).rowcount
+            filled += db.execute(text(
+                "UPDATE pap_submissions SET actual_start = actual_submission "
+                "WHERE actual_start IS NULL AND actual_submission IS NOT NULL"
+            )).rowcount
+            unordered = db.execute(text("SELECT COUNT(*) FROM pap_monitoring WHERE sort_order IS NULL")).scalar()
+            if unordered:
+                rows = db.execute(text(
+                    "SELECT id, pap_id FROM pap_monitoring ORDER BY pap_id, sort_order IS NULL, sort_order, deadline, created_at, id"
+                )).fetchall()
+                position = {}
+                for r in rows:
+                    i = position.get(r.pap_id, 0)
+                    db.execute(text("UPDATE pap_monitoring SET sort_order = :i WHERE id = :id"), {"i": i, "id": r.id})
+                    position[r.pap_id] = i + 1
+            db.commit()
+            if filled or unordered:
+                print(f"Migration applied: filled start dates and order ({filled} dates, {unordered} unordered)", flush=True)
 
             # Older code copied leave statuses into personnel.status and never reset them.
             # Status now follows approved leaves on the fly, so reset those leftovers: someone
@@ -777,7 +808,8 @@ class ActivityCreate(BaseModel):
     quarter: Optional[str] = Field(default=None, max_length=8)
     month: Optional[str] = Field(default=None, max_length=32)
     output_deliverable: str = Field(min_length=1, max_length=1000)
-    deadline: date
+    start_date: Optional[date] = None   # required; checked in _insert_activity with a clear message
+    deadline: date                      # the due end date
     response_rate_fillable: bool = False
     rate_ipcr: bool = False
     rate_field_awards: bool = False
@@ -789,6 +821,7 @@ class ActivityPatch(BaseModel):
     quarter: Optional[str] = Field(default=None, max_length=8)
     month: Optional[str] = Field(default=None, max_length=32)
     output_deliverable: Optional[str] = Field(default=None, max_length=1000)
+    start_date: Optional[date] = None
     deadline: Optional[date] = None
     response_rate_fillable: Optional[bool] = None
     rate_ipcr: Optional[bool] = None
@@ -796,7 +829,9 @@ class ActivityPatch(BaseModel):
     fa_category: Optional[str] = Field(default=None, max_length=32)
 
 class SubmissionUpsert(BaseModel):
-    actual_submission: Optional[str] = Field(default=None, max_length=10)  # YYYY-MM-DD, or "" to clear
+    # Actual dates: start and end, sent together. YYYY-MM-DD, or "" to clear.
+    actual_start: Optional[str] = Field(default=None, max_length=10)
+    actual_submission: Optional[str] = Field(default=None, max_length=10)  # the actual end date
     pso_remarks: Optional[str] = Field(default=None, max_length=2000)
     response_rate: Optional[float] = Field(default=None, ge=0, le=100)
     rsso_remarks: Optional[str] = Field(default=None, max_length=2000)
@@ -804,6 +839,10 @@ class SubmissionUpsert(BaseModel):
 class FocalAssignment(BaseModel):
     focal_id: Optional[str] = None
     alternate_id: Optional[str] = None
+
+class ActivityOrder(BaseModel):
+    """Every activity id of one PAP, in the new order."""
+    ids: List[str] = Field(max_length=2000)
 
 class LinkCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
@@ -849,7 +888,8 @@ class PapActivityTemplate(BaseModel):
     quarter: Optional[str] = Field(default=None, max_length=8)
     month: Optional[str] = Field(default=None, max_length=32)
     output_deliverable: str = Field(min_length=1, max_length=1000)
-    deadline: date
+    start_date: Optional[date] = None   # required; checked in _insert_activity with a clear message
+    deadline: date                      # the due end date
     response_rate_fillable: bool = False
     rate_ipcr: bool = False
     rate_field_awards: bool = False
@@ -885,28 +925,47 @@ def _clean_rating_type(rate_ipcr, rate_field_awards, fa_category):
         )
     return ipcr, True, match
 
-def _insert_activity(db, pap_id: str, act, deadline=None) -> str:
-    """Adds one activity to a PAP and returns its id. `act` is a PapActivityTemplate,
-    ActivityCreate or a pap_monitoring row; `deadline` overrides its deadline."""
+def _check_date_range(start, end, what: str):
+    """A start date must not fall after its end date."""
+    if start and end and _to_date(start) > _to_date(end):
+        raise HTTPException(status_code=400, detail=f"The {what} start date must be on or before its end date.")
+
+def _insert_activity(db, pap_id: str, act, deadline=None, start_date=None) -> str:
+    """Adds one activity at the end of a PAP's order and returns its id. `act` is a
+    PapActivityTemplate, ActivityCreate or a pap_monitoring row; `deadline` and
+    `start_date` override its due end and start dates."""
     ipcr, fa, category = _clean_rating_type(
         getattr(act, "rate_ipcr", False),
         getattr(act, "rate_field_awards", False),
         getattr(act, "fa_category", None),
     )
+    end = deadline if deadline is not None else act.deadline
+    start = start_date if start_date is not None else getattr(act, "start_date", None)
+    if not start:
+        raise HTTPException(
+            status_code=400,
+            detail=f'"{act.output_deliverable}" has no start date. Use the end date if they are the same day.',
+        )
+    _check_date_range(start, end, "due")
+    next_order = db.execute(
+        text("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM pap_monitoring WHERE pap_id = :pap_id"),
+        {"pap_id": pap_id},
+    ).scalar()
     act_id = str(uuid.uuid4())
     db.execute(text("""
         INSERT INTO pap_monitoring
-        (id, pap_id, activity_type, quarter, month, output_deliverable, deadline, response_rate_fillable,
-         rate_ipcr, rate_field_awards, fa_category)
-        VALUES (:id, :pap_id, :activity_type, :quarter, :month, :output_deliverable, :deadline, :rfill,
-                :ipcr, :fa, :category)
+        (id, pap_id, activity_type, quarter, month, output_deliverable, start_date, deadline, response_rate_fillable,
+         rate_ipcr, rate_field_awards, fa_category, sort_order)
+        VALUES (:id, :pap_id, :activity_type, :quarter, :month, :output_deliverable, :start_date, :deadline, :rfill,
+                :ipcr, :fa, :category, :sort_order)
     """), {
         "id": act_id, "pap_id": pap_id,
         "activity_type": act.activity_type, "quarter": act.quarter, "month": act.month,
         "output_deliverable": act.output_deliverable,
-        "deadline": deadline if deadline is not None else act.deadline,
+        "start_date": start, "deadline": end,
         "rfill": act.response_rate_fillable,
         "ipcr": ipcr, "fa": fa, "category": category,
+        "sort_order": next_order,
     })
     return act_id
 
@@ -1322,7 +1381,7 @@ def get_paps_overview(
             FROM pap_monitoring pm
             JOIN paps p ON p.id = pm.pap_id
             WHERE p.year = :year
-            ORDER BY pm.deadline
+            ORDER BY pm.sort_order, pm.deadline
         """), {"year": chosen}).fetchall()
         by_pap = {}
         for a in acts:
@@ -1423,7 +1482,7 @@ def get_monitoring(
         query += " AND pm.quarter = :quarter"; params["quarter"] = quarter
     if month:
         query += " AND pm.month = :month";     params["month"]   = month
-    query += " ORDER BY pm.deadline"
+    query += " ORDER BY pm.sort_order, pm.deadline"
     rows = db.execute(text(query), params).fetchall()
     return [dict(r._mapping) for r in rows]
 
@@ -1455,7 +1514,7 @@ def add_activities_bulk(body: ActivityBulkCreate, request: Request, user=Depends
         for act in body.activities:
             created.append(_insert_activity(db, body.pap_id, act))
         db.commit()
-        rows = db.execute(text("SELECT * FROM pap_monitoring WHERE pap_id = :pap_id ORDER BY deadline"), {"pap_id": body.pap_id}).fetchall()
+        rows = db.execute(text("SELECT * FROM pap_monitoring WHERE pap_id = :pap_id ORDER BY sort_order, deadline"), {"pap_id": body.pap_id}).fetchall()
         audit(db, "activity.imported", actor=user, target=body.pap_id, request=request)
         return {"success": True, "count": len(created), "data": [dict(r._mapping) for r in rows]}
     except HTTPException:
@@ -1507,12 +1566,24 @@ def patch_activity_template(id: str, body: ActivityPatch, request: Request, user
         raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can edit activity templates.")
     fields = {k: v for k, v in {
         "output_deliverable": body.output_deliverable,
+        "start_date": body.start_date,
         "deadline": body.deadline,
         "response_rate_fillable": body.response_rate_fillable,
         "activity_type": body.activity_type,
         "quarter": body.quarter,
         "month": body.month,
     }.items() if v is not None}
+    if body.start_date is not None or body.deadline is not None:
+        current = db.execute(
+            text("SELECT start_date, deadline FROM pap_monitoring WHERE id = :id"), {"id": id}
+        ).fetchone()
+        if not current:
+            raise HTTPException(status_code=404, detail="Activity not found")
+        _check_date_range(
+            body.start_date if body.start_date is not None else current.start_date,
+            body.deadline if body.deadline is not None else current.deadline,
+            "due",
+        )
     # Rating type: merge what was sent with what is stored, then check the combination.
     if body.rate_ipcr is not None or body.rate_field_awards is not None or body.fa_category is not None:
         current = db.execute(
@@ -1544,6 +1615,30 @@ def patch_activity_template(id: str, body: ActivityPatch, request: Request, user
         db.rollback()
         raise server_error("Error updating activity", e)
 
+@app.put("/api/paps/{pap_id}/activity-order")
+def reorder_activities(pap_id: str, body: ActivityOrder, request: Request, user=Depends(verify_session), db: Session = Depends(get_db)):
+    """Save the order of a PAP's activities (RSSO/SuperAdmin). `ids` must list each of
+    the PAP's activities exactly once. Pages show activities grouped by period, so the
+    order only matters among activities of the same month, quarter or one-time group."""
+    if user.portal_role not in ("SuperAdmin", "RSSO"):
+        raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can reorder activities.")
+    current = {r.id for r in db.execute(
+        text("SELECT id FROM pap_monitoring WHERE pap_id = :pap_id"), {"pap_id": pap_id}
+    ).fetchall()}
+    if not current and not db.execute(text("SELECT 1 FROM paps WHERE id = :id"), {"id": pap_id}).fetchone():
+        raise HTTPException(status_code=404, detail="PAP not found")
+    if len(body.ids) != len(set(body.ids)) or set(body.ids) != current:
+        raise HTTPException(status_code=409, detail="The activities changed since this page loaded. Refresh and try again.")
+    try:
+        for i, act_id in enumerate(body.ids):
+            db.execute(text("UPDATE pap_monitoring SET sort_order = :i WHERE id = :id"), {"i": i, "id": act_id})
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise server_error("Error saving the order", e)
+    audit(db, "activity.reordered", actor=user, target=pap_id, request=request)
+    return {"success": True}
+
 @app.delete("/api/monitoring/{id}")
 def delete_activity(id: str, request: Request, user=Depends(verify_session), db: Session = Depends(get_db)):
     if user.portal_role not in ("SuperAdmin", "RSSO"):
@@ -1564,6 +1659,10 @@ PSO_OFFICES = [
     "Davao del Norte", "Davao del Sur", "Davao Oriental",
     "Davao de Oro", "Davao Occidental",
 ]
+# The regional focal person and alternate of a PAP are kept in pap_focal_persons
+# under this office name. They are chosen from regional-office (RSSO) staff.
+REGIONAL_FOCAL = "Regional"
+RSSO_STAFF_OFFICES = ("ORD", "CRASD", "SOCD", "RSSO")
 
 @app.get("/api/submissions")
 def get_submissions(
@@ -1613,11 +1712,17 @@ def upsert_submission(
         raise HTTPException(status_code=403, detail="Only PSO, RSSO or SuperAdmin accounts can record submissions.")
     if office not in PSO_OFFICES:
         raise HTTPException(status_code=400, detail="Unknown province.")
-    if body.actual_submission:
-        try:
-            date.fromisoformat(body.actual_submission)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="The submission date must be a valid date.")
+    for label, value in (("actual start", body.actual_start), ("actual end", body.actual_submission)):
+        if value:
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                raise HTTPException(status_code=400, detail=f"The {label} date must be a valid date.")
+    # Actual dates come as a pair: both set, or both cleared.
+    if body.actual_start is not None or body.actual_submission is not None:
+        if bool(body.actual_start) != bool(body.actual_submission):
+            raise HTTPException(status_code=400, detail="Enter both the actual start and end dates (they may be the same day).")
+        _check_date_range(body.actual_start, body.actual_submission, "actual")
 
     # PSO can only write their own office
     if is_pso and office != user.office:
@@ -1635,6 +1740,8 @@ def upsert_submission(
     if is_pso or is_rsso:
         if body.actual_submission is not None:
             fields["actual_submission"] = body.actual_submission or None
+        if body.actual_start is not None:
+            fields["actual_start"] = body.actual_start or None
         if body.pso_remarks is not None:
             fields["pso_remarks"] = body.pso_remarks or None
         if act.response_rate_fillable and body.response_rate is not None:
@@ -1735,9 +1842,15 @@ def copy_paps_to_year(body: PapCopyYear, request: Request, user=Depends(verify_s
                 text("INSERT INTO paps (id, name, service, year) VALUES (:id, :name, :service, :year)"),
                 {"id": new_pap_id, "name": pap.name, "service": pap.service, "year": to_year},
             )
-            acts = db.execute(text("SELECT * FROM pap_monitoring WHERE pap_id = :pid"), {"pid": pap.id}).fetchall()
+            acts = db.execute(
+                text("SELECT * FROM pap_monitoring WHERE pap_id = :pid ORDER BY sort_order, deadline"), {"pid": pap.id}
+            ).fetchall()
             for act in acts:
-                _insert_activity(db, new_pap_id, act, deadline=_shift_years(act.deadline, shift))
+                _insert_activity(
+                    db, new_pap_id, act,
+                    deadline=_shift_years(act.deadline, shift),
+                    start_date=_shift_years(act.start_date or act.deadline, shift),
+                )
                 activities_copied += 1
             db.execute(text("""
                 INSERT INTO pap_focal_persons (pap_id, office, focal_id, alternate_id)
@@ -1778,7 +1891,8 @@ def get_all_focal_persons(user=Depends(verify_session), db: Session = Depends(ge
 
 @app.get("/api/paps/{pap_id}/focal-persons")
 def get_pap_focal_persons(pap_id: str, user=Depends(verify_session), db: Session = Depends(get_db)):
-    """Focal and alternate for each province of one PAP. Provinces with no assignment have nulls."""
+    """Focal and alternate for each province of one PAP, then the regional pair
+    (office "Regional"). Those with no assignment have nulls."""
     rows = db.execute(text(FOCAL_SELECT + " WHERE fp.pap_id = :pap_id"), {"pap_id": pap_id}).fetchall()
     by_office = {r.office: dict(r._mapping) for r in rows}
     return [
@@ -1787,7 +1901,7 @@ def get_pap_focal_persons(pap_id: str, user=Depends(verify_session), db: Session
             "focal_id": None, "alternate_id": None,
             "focal_name": None, "alternate_name": None,
         })
-        for office in PSO_OFFICES
+        for office in [*PSO_OFFICES, REGIONAL_FOCAL]
     ]
 
 @app.put("/api/paps/{pap_id}/focal-persons/{office}")
@@ -1798,10 +1912,14 @@ def set_pap_focal_persons(
     request: Request, user=Depends(verify_session),
     db: Session = Depends(get_db),
 ):
-    """Set (or clear) the focal and alternate for one province of a PAP.
-    SuperAdmin/RSSO: any province. PSO: their own province only."""
-    if office not in PSO_OFFICES:
+    """Set (or clear) the focal and alternate for one province of a PAP, or the
+    regional pair (office "Regional").
+    SuperAdmin/RSSO: any province and the regional pair. PSO: their own province only."""
+    regional = office == REGIONAL_FOCAL
+    if office not in PSO_OFFICES and not regional:
         raise HTTPException(status_code=400, detail=f"Unknown province: {office}")
+    if regional and user.portal_role not in ("SuperAdmin", "RSSO"):
+        raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can set the regional focal persons.")
     if user.portal_role == "PSO":
         if user.office != office:
             raise HTTPException(status_code=403, detail="PSO accounts can only set focal persons for their own province.")
@@ -1821,7 +1939,9 @@ def set_pap_focal_persons(
             ).fetchone()
             if not staff:
                 raise HTTPException(status_code=400, detail=f"{label} was not found in the directory.")
-            if staff.office != office:
+            if regional and staff.office not in RSSO_STAFF_OFFICES:
+                raise HTTPException(status_code=400, detail=f"{label} must be regional office staff (ORD, CRASD or SOCD).")
+            if not regional and staff.office != office:
                 raise HTTPException(status_code=400, detail=f"{label} must be a staff member of {office}.")
 
     try:

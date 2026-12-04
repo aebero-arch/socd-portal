@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ArrowRight, FileBarChart, Clock, UserRound } from "lucide-react";
-import { PAP_SERVICES, PSO_OFFICES } from "@/lib/types";
+import { PAP_SERVICES, PSO_OFFICES, REGIONAL_FOCAL } from "@/lib/types";
 import type { FocalAssignment, Pap } from "@/lib/types";
 
 interface Props {
@@ -21,10 +21,31 @@ const PROVINCE_SHORT: Record<string, string> = {
   "Davao Occidental": "DOcc",
 };
 
+/** The regional focal person and alternate of a PAP, on its card. */
+function RegionalLine({ focal }: { focal: FocalAssignment[] }) {
+  const a = focal.find((f) => f.office === REGIONAL_FOCAL);
+  return (
+    <p className="flex items-baseline gap-1.5 text-[11px] leading-snug min-w-0">
+      <span className="font-mono text-[10px] text-ink-400 w-9 shrink-0" title="Regional (RSSO)">
+        REG
+      </span>
+      {a?.focal_name ? (
+        <span className="text-ink truncate">
+          <span className="font-medium">{a.focal_name}</span>
+          {a.alternate_name && <span className="text-ink-400"> · alt. {a.alternate_name}</span>}
+        </span>
+      ) : (
+        <span className="text-amber-700">No regional focal person yet</span>
+      )}
+    </p>
+  );
+}
+
 /** Focal person names on a PAP card: one line per province (or only the PSO's own). */
 function FocalLines({ focal, offices }: { focal: FocalAssignment[]; offices: readonly string[] }) {
   return (
     <div className="space-y-0.5">
+      <RegionalLine focal={focal} />
       {offices.map((office) => {
         const a = focal.find((f) => f.office === office);
         return (

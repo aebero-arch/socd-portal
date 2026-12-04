@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Globe, UserRound, UserCog } from "lucide-react";
 import type { FocalAssignment, Pap, PapActivity, PapSubmission, PortalRole, StaffOption } from "@/lib/types";
-import { PSO_OFFICES } from "@/lib/types";
+import { PSO_OFFICES, REGIONAL_FOCAL } from "@/lib/types";
 import FocalPersonsModal from "../../pap-config/focal-persons-modal";
 import AllProvincesTab from "./all-provinces-tab";
 import ProvinceTab from "./province-tab";
@@ -47,7 +47,9 @@ export default function PapDetailClient({
   const [activities,   setActivities]   = useState<PapActivity[]>(initialActivities);
   const [submissions,  setSubmissions]  = useState<PapSubmission[]>(initialSubmissions);
   const [focal,        setFocal]        = useState<FocalAssignment[]>(initialFocal);
-  const [editingFocal, setEditingFocal] = useState(false);
+  // Which focal persons dialog is open: a province's (from its tab) or the regional pair.
+  const [editingFocal, setEditingFocal] = useState<null | "province" | "regional">(null);
+  const regional = focal.find((f) => f.office === REGIONAL_FOCAL);
 
   // Build tab list
   const tabs: { id: string; label: string }[] = [];
@@ -67,6 +69,38 @@ export default function PapDetailClient({
 
   return (
     <div className="flex flex-col gap-4">
+      {/* Regional focal person and alternate (RSSO staff); only RSSO/SuperAdmin set them */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-border bg-surface px-4 py-2.5 text-xs">
+        <span className="flex items-center gap-1.5 text-ink-400 font-mono text-[10px] uppercase tracking-wider">
+          <UserRound size={12} /> Regional
+        </span>
+        <span>
+          <span className="text-ink-400">Focal person: </span>
+          {regional?.focal_name ? (
+            <strong className="font-medium text-ink">{regional.focal_name}</strong>
+          ) : (
+            <span className="text-amber-700">not set</span>
+          )}
+        </span>
+        <span>
+          <span className="text-ink-400">Alternate: </span>
+          {regional?.alternate_name ? (
+            <strong className="font-medium text-ink">{regional.alternate_name}</strong>
+          ) : (
+            <span className="text-ink-400">—</span>
+          )}
+        </span>
+        {isRSSO && (
+          <button
+            type="button"
+            onClick={() => setEditingFocal("regional")}
+            className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-md text-xs font-mono text-ink hover:border-accent/50 hover:text-accent transition-colors cursor-pointer"
+          >
+            <UserCog size={13} /> {regional?.focal_id || regional?.alternate_id ? "Change" : "Set"} regional
+          </button>
+        )}
+      </div>
+
       {/* Province tab bar */}
       <div className="flex items-center gap-0.5 border-b border-border overflow-x-auto pb-0">
         {tabs.map((tab) => {
@@ -114,7 +148,7 @@ export default function PapDetailClient({
           {canSetFocal && (
             <button
               type="button"
-              onClick={() => setEditingFocal(true)}
+              onClick={() => setEditingFocal("province")}
               className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-md text-xs font-mono text-ink hover:border-accent/50 hover:text-accent transition-colors cursor-pointer"
             >
               <UserCog size={13} /> {current?.focal_id || current?.alternate_id ? "Change" : "Set"} focal persons
@@ -144,23 +178,27 @@ export default function PapDetailClient({
         />
       )}
 
-      {editingFocal && onProvince && (
-        <FocalPersonsModal
-          papId={pap.id}
-          papName={pap.name}
-          assignments={focal}
-          staff={staff}
-          offices={[activeTab]}
-          onClose={() => setEditingFocal(false)}
-          onSaved={(updated) => {
-            // updated holds the shown province's new row plus the untouched others.
-            setFocal((prev) => [
-              ...prev.filter((f) => f.office !== activeTab),
-              ...updated.filter((f) => f.office === activeTab),
-            ]);
-          }}
-        />
-      )}
+      {editingFocal && (editingFocal === "regional" || onProvince) && (() => {
+        // The dialog shows one row: the regional pair, or the province on screen.
+        const office = editingFocal === "regional" ? REGIONAL_FOCAL : activeTab;
+        return (
+          <FocalPersonsModal
+            papId={pap.id}
+            papName={pap.name}
+            assignments={focal}
+            staff={staff}
+            offices={[office]}
+            onClose={() => setEditingFocal(null)}
+            onSaved={(updated) => {
+              // updated holds the shown row's new value plus the untouched others.
+              setFocal((prev) => [
+                ...prev.filter((f) => f.office !== office),
+                ...updated.filter((f) => f.office === office),
+              ]);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }

@@ -117,8 +117,13 @@ export type PapActivity = {
   quarter: string | null;
   month: string | null;
   output_deliverable: string;
-  deadline: string; // ISO date
+  /** Due start date (ISO). May equal the deadline. */
+  start_date: string;
+  /** Due end date (ISO): the deadline that ratings and status use. */
+  deadline: string;
   response_rate_fillable: boolean;
+  /** Order within the activity's period, set by dragging in PAP Configuration. */
+  sort_order?: number | null;
   rate_ipcr: boolean;
   rate_field_awards: boolean;
   fa_category: FaCategory | null;
@@ -129,6 +134,9 @@ export type PapSubmission = {
   id: string;
   pap_monitoring_id: string;
   office: string;
+  /** Actual start date (ISO); set together with actual_submission. */
+  actual_start: string | null;
+  /** Actual end date (ISO): the submission date that ratings and status use. */
   actual_submission: string | null;
   pso_remarks: string | null;
   response_rate: number | null;
@@ -136,7 +144,24 @@ export type PapSubmission = {
   created_at: string;
 };
 
-// ── Focal persons & year-end ratings ─────────────────────────────────────────
+// ── Focal persons ─────────────────────────────────────────────────────────────
+/** `office` of a PAP's regional focal person and alternate (chosen from RSSO staff). */
+export const REGIONAL_FOCAL = "Regional";
+/** Offices whose staff can be a regional focal person. */
+export const REGIONAL_STAFF_OFFICES: readonly string[] = ["ORD", "CRASD", "SOCD", "RSSO"];
+
+/** "3/3/2026" for one day, "3/1/2026 – 3/3/2026" for a range; "—" when unset. */
+export function fmtDateRange(start: string | null | undefined, end: string | null | undefined): string {
+  const one = (iso: string) => {
+    const [y, m, d] = iso.slice(0, 10).split("-");
+    return `${m}/${d}/${y}`;
+  };
+  if (!end && !start) return "—";
+  if (!start || !end || start.slice(0, 10) === end.slice(0, 10)) return one((end || start)!);
+  return `${one(start)} – ${one(end)}`;
+}
+
+/** Office of a focal assignment (a province, or REGIONAL_FOCAL). */
 export type FocalAssignment = {
   pap_id: string;
   office: string;
