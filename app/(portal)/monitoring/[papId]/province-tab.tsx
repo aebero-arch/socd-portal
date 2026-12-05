@@ -6,10 +6,11 @@ import {
   Filter,
   RefreshCw, Edit2, CalendarDays, Calculator, Construction, Lock,
 } from "lucide-react";
-import type { Pap, PapActivity, PapSubmission, PortalRole, RatingSettings } from "@/lib/types";
-import { fmtDateRange, mayEdit } from "@/lib/types";
+import type { Pap, PapActivity, PapSubmission, PapWorkload, PortalRole, RatingSettings } from "@/lib/types";
+import { fmtDateRange, mayEdit, periodOf } from "@/lib/types";
 import { upsertSubmission, getActivities, getSubmissions } from "@/lib/monitoring-actions";
 import ResponseRateCalculator from "./response-rate-calculator";
+import WorkloadPanel, { workloadRate } from "./workload-panel";
 import { Dialog, DialogActions, FormError } from "@/components/dialog";
 import { RatingTypeBadges } from "@/components/rating-type";
 import { useSaveStatus } from "@/lib/form-status";
@@ -185,11 +186,14 @@ interface EditModalProps {
   userRole: PortalRole | null;
   /** From the year's permissions grid. */
   canEditActualDates: boolean;
+  /** The PAP tracks workload: the response rate comes from the workload section. */
+  workloadOn: boolean;
+  workloadRate: number | null;
   onClose: () => void;
   onSave: (patch: Parameters<typeof upsertSubmission>[2]) => Promise<void>;
 }
 
-function SubmissionEditModal({ activity, submission, office, userRole, canEditActualDates, onClose, onSave }: EditModalProps) {
+function SubmissionEditModal({ activity, submission, office, userRole, canEditActualDates, workloadOn, workloadRate: rateFromWorkload, onClose, onSave }: EditModalProps) {
   const isRSSO = userRole === "RSSO" || userRole === "SuperAdmin";
   const isPSO  = userRole === "PSO";
 
@@ -217,7 +221,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
     patch.actual_submission = actualSubmission || "";
     if (isPSO || isRSSO) {
       patch.pso_remarks = psoRemarks || null;
-      if (activity.response_rate_fillable) {
+      if (activity.response_rate_fillable && !workloadOn) {
         patch.response_rate = responseRate ? parseFloat(responseRate) : null;
       }
     }
@@ -297,7 +301,17 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
         )}
 
         {/* Response Rate — PSO + RSSO, only if fillable */}
-        {(isPSO || isRSSO) && activity.response_rate_fillable && (
+        {activity.response_rate_fillable && workloadOn && (
+          <div>
+            <label className={labelCls}>Response Rate (%)</label>
+            <p className="text-sm text-ink">
+              {rateFromWorkload != null ? `${rateFromWorkload}%` : "—"}
+              <span className="ml-2 text-[11px] text-ink-400">from the Workload section above the table</span>
+            </p>
+          </div>
+        )}
+
+        {(isPSO || isRSSO) && activity.response_rate_fillable && !workloadOn && (
           <div>
             <label className={labelCls}>
               Response Rate (%)
@@ -364,6 +378,10 @@ interface Props {
   /** The year is locked: no edits. */
   locked: boolean;
   ratingSettings: RatingSettings | null;
+  /** The signed-in account's office (a province for PSO). */
+  userOffice: string | null;
+  workload: PapWorkload | null;
+  onWorkloadChange: (data: PapWorkload) => void;
   onActivitiesChange: (acts: PapActivity[]) => void;
   onSubmissionsChange: (subs: PapSubmission[]) => void;
 }
@@ -377,6 +395,9 @@ export default function ProvinceTab({
   showRatings,
   locked,
   ratingSettings,
+  userOffice,
+  workload,
+  onWorkloadChange,
   onActivitiesChange,
   onSubmissionsChange,
 }: Props) {
@@ -386,6 +407,9 @@ export default function ProvinceTab({
   const [isPending,       startTransition]     = useTransition();
 
   const isRSSO = userRole === "RSSO" || userRole === "SuperAdmin";
+  const workloadOn = !!workload?.settings.enabled;
+  const canEditWorkload =
+    mayEdit(userRole, ratingSettings, "workload") && (userRole !== "PSO" || userOffice === office);
   // IPCR column switch: RSSO/SuperAdmin only, so PSO accounts never see the IPCR column.
   const [ipcrSwitch, setShowIpcr] = useState(false);
   const showIpcr = isRSSO && ipcrSwitch;
@@ -501,6 +525,17 @@ export default function ProvinceTab({
           {userRole ?? "Guest"} role
         </span>
       </div>
+
+      {workloadOn && workload && (
+        <WorkloadPanel
+          key={office}
+          data={workload}
+          office={office}
+          canEdit={canEditWorkload}
+          locked={locked}
+          onSaved={onWorkloadChange}
+        />
+      )}
 
       {locked && (
         <div role="status" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -635,7 +670,14 @@ export default function ProvinceTab({
 
                           {/* Response Rate */}
                           <td className="px-3 py-3 whitespace-nowrap">
-                            {act.response_rate_fillable
+                            {act.response_rate_fillable && workloadOn
+                              ? (() => {
+                                  const rate = workloadRate(workload, office, periodOf(act));
+                                  return rate != null
+                                    ? <span className="text-xs font-mono text-ink" title="From the Workload section">{rate}%</span>
+                                    : <span className="text-xs text-ink-400/40 italic">—</span>;
+                                })()
+                              : act.response_rate_fillable
                               ? sub?.response_rate != null
                                 ? <span className="text-xs font-mono text-ink">{sub.response_rate}%</span>
                                 : <span className="text-xs text-ink-400/40 italic">—</span>
@@ -689,6 +731,8 @@ export default function ProvinceTab({
           office={office}
           userRole={userRole}
           canEditActualDates={mayEdit(userRole, ratingSettings, "actual_dates")}
+          workloadOn={workloadOn}
+          workloadRate={workloadRate(workload, office, periodOf(editingAct))}
           onClose={() => setEditingAct(null)}
           onSave={(patch) => handleSave(editingAct.id, patch)}
         />

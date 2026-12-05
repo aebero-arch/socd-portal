@@ -99,8 +99,17 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
 - Period = month (monthly), quarter (quarterly) or "one-time". One NR and one DF
   per PAP + period (409).
 - Rounds are derived from tagged activities; `pap_rounds` only stores weight and
-  domain. Rows whose period lost its tags stay but are ignored. Saving is locked
+  domain. Weights total 100 per province (all rounds count for every province);
+  domain is not shown or used for now (regional ratings are out of scope). Rows whose period lost its tags stay but are ignored. Saving is locked
   with the year.
+
+### Workload
+`backend/main.py` → `paps.workload_enabled / workload_uniform / sample_label`, `pap_workload` (pap_id, office, period, workload, responded), `_pap_periods`, GET/PUT `/api/workload-settings/{year}`, GET `/api/paps/{pap_id}/workload`, PUT `/api/paps/{pap_id}/workload/{office}`
+
+- Uniform: the workload sits on period "all"; responded stays per period.
+- Typed `pap_submissions.response_rate` is kept but not shown or sent while the PAP
+  tracks workload; the shown rate = responded ÷ workload (`workloadFor` in lib/types.ts).
+- Copy-year copies the three settings, not the figures.
 
 ### Rating settings and year lock
 `backend/main.py` → `rating_settings` table, `DEFAULT_RATING_SETTINGS`, `_rating_settings`, `_check_rating_settings`, `_refuse_if_locked`, `_may_edit`

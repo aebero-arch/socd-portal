@@ -4,10 +4,11 @@ import { useMemo, useState } from "react";
 import { AlertCircle, Check, Save } from "lucide-react";
 import { useSaveStatus } from "@/lib/form-status";
 import { saveRatingRounds } from "@/lib/rating-settings-actions";
-import { SURVEY_DOMAINS, periodLabel } from "@/lib/types";
+import { periodLabel } from "@/lib/types";
 import type { RatingRound, RatingRoundsInfo, SurveyDomain } from "@/lib/types";
 
-const MANUAL_TOTAL = 50;
+/** Each province is rated over all of the year's rounds; their weights make up 100. */
+const TARGET_TOTAL = 100;
 const inputCls =
   "rounded-md border border-border bg-background px-2 py-1 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50";
 
@@ -45,7 +46,6 @@ export default function RoundsSection({ year, info }: { year: number; info: Rati
       if (w === "") unset++;
       else if (Number.isNaN(Number(w)) || Number(w) < 0 || Number(w) > 100) bad = true;
       else sum += Number(w);
-      if (!d.domain) unset++;
     }
     return { total: Math.round(sum * 100) / 100, badWeight: bad, missing: unset };
   }, [rounds, drafts]);
@@ -88,14 +88,15 @@ export default function RoundsSection({ year, info }: { year: number; info: Rati
           <h2 className="font-display font-semibold text-base text-ink">Field Awards: Household rounds</h2>
           <p className="mt-0.5 text-xs text-ink-400">
             A round is a PAP&apos;s Narrative Report and Data Files for one month or quarter. Tag deliverables in PAP
-            Configuration and their rounds appear here. Only Provincial rounds are rated per province.
+            Configuration and their rounds appear here. Each province is rated over all the year&apos;s rounds, so
+            the weights add up to 100.
           </p>
         </div>
         {rounds.length > 0 && (
           <div className="text-right">
             <p className="text-[10px] font-mono uppercase tracking-wider text-ink-400">Total weight</p>
-            <p className={`font-mono text-lg font-semibold ${total === MANUAL_TOTAL ? "text-emerald-700" : "text-amber-700"}`}>
-              {total} <span className="text-xs font-normal text-ink-400">/ {MANUAL_TOTAL}</span>
+            <p className={`font-mono text-lg font-semibold ${total === TARGET_TOTAL ? "text-emerald-700" : "text-amber-700"}`}>
+              {total} <span className="text-xs font-normal text-ink-400">/ {TARGET_TOTAL}</span>
             </p>
           </div>
         )}
@@ -110,12 +111,12 @@ export default function RoundsSection({ year, info }: { year: number; info: Rati
         </div>
       ) : (
         <>
-          {(total !== MANUAL_TOTAL || missing > 0) && (
+          {(total !== TARGET_TOTAL || missing > 0) && (
             <p className="flex items-start gap-1.5 text-xs text-amber-700">
               <AlertCircle size={13} className="mt-0.5 shrink-0" />
               <span>
-                {total !== MANUAL_TOTAL && `The weights add up to ${total}; the manual's Household total is ${MANUAL_TOTAL}. `}
-                {missing > 0 && "Some rounds have no weight or domain yet; they won't be rated until both are set."}
+                {total !== TARGET_TOTAL && `The weights add up to ${total}; they should add up to ${TARGET_TOTAL}. `}
+                {missing > 0 && "Some rounds have no weight yet; they won't count until they have one."}
               </span>
             </p>
           )}
@@ -127,8 +128,7 @@ export default function RoundsSection({ year, info }: { year: number; info: Rati
                   <th className="py-2 px-3 font-medium">Period</th>
                   <th className="py-2 px-3 font-medium">Narrative Report</th>
                   <th className="py-2 px-3 font-medium">Data Files</th>
-                  <th className="py-2 px-3 font-medium text-right">Weight</th>
-                  <th className="py-2 pl-3 font-medium">Domain</th>
+                  <th className="py-2 pl-3 font-medium text-right">Weight</th>
                 </tr>
               </thead>
               <tbody>
@@ -146,7 +146,7 @@ export default function RoundsSection({ year, info }: { year: number; info: Rati
                         <td className="py-2 px-3 align-top text-xs">
                           {r.df ? <span className="text-ink-700">{r.df.output_deliverable}</span> : <Missing />}
                         </td>
-                        <td className="py-2 px-3 align-top text-right">
+                        <td className="py-2 pl-3 align-top text-right">
                           <input
                             type="number"
                             aria-label={`Weight of ${g.pap_name} ${periodLabel(r.period)}`}
@@ -158,22 +158,6 @@ export default function RoundsSection({ year, info }: { year: number; info: Rati
                             disabled={disabled}
                             onChange={(e) => setDraft(k, { weight: e.target.value })}
                           />
-                        </td>
-                        <td className="py-2 pl-3 align-top">
-                          <select
-                            aria-label={`Survey domain of ${g.pap_name} ${periodLabel(r.period)}`}
-                            className={inputCls}
-                            value={d.domain}
-                            disabled={disabled}
-                            onChange={(e) => setDraft(k, { domain: e.target.value as SurveyDomain | "" })}
-                          >
-                            <option value="">—</option>
-                            {SURVEY_DOMAINS.map((dm) => (
-                              <option key={dm} value={dm}>
-                                {dm}
-                              </option>
-                            ))}
-                          </select>
                         </td>
                       </tr>
                     );

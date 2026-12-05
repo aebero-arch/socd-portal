@@ -328,6 +328,21 @@ def init_db():
                     PRIMARY KEY (pap_id, period)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
             """))
+            # Workload per PAP, province and period: target samples and samples responded.
+            # period is a month, Q1–Q4, "one-time", or "all" for a PAP whose workload is the
+            # same every period (then responded still sits on each period's row).
+            db.execute(text("""
+                CREATE TABLE IF NOT EXISTS pap_workload (
+                    pap_id      CHAR(36)     NOT NULL,
+                    office      VARCHAR(64)  NOT NULL,
+                    period      VARCHAR(32)  NOT NULL,
+                    workload    INT          NULL,
+                    responded   INT          NULL,
+                    updated_by  CHAR(36)     NULL,
+                    updated_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    PRIMARY KEY (pap_id, office, period)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+            """))
             # One row per PAP year whose ratings RSSO has released to PSO accounts.
             # No row (or released = FALSE) means PSO accounts don't see that year's ratings.
             db.execute(text("""
@@ -362,6 +377,11 @@ def init_db():
                 ("pap_monitoring", "fa_output",         "ALTER TABLE pap_monitoring ADD COLUMN fa_output VARCHAR(8) NULL"),
                 # Listed for monitoring only (e.g. a training): never rated, by choice.
                 ("pap_monitoring", "monitoring_only",   "ALTER TABLE pap_monitoring ADD COLUMN monitoring_only BOOLEAN NOT NULL DEFAULT FALSE"),
+                # Workload settings per PAP: on/off, the same every period or set per period,
+                # and what a sample is called (households, establishments, ...).
+                ("paps", "workload_enabled", "ALTER TABLE paps ADD COLUMN workload_enabled BOOLEAN NOT NULL DEFAULT FALSE"),
+                ("paps", "workload_uniform", "ALTER TABLE paps ADD COLUMN workload_uniform BOOLEAN NOT NULL DEFAULT TRUE"),
+                ("paps", "sample_label",     "ALTER TABLE paps ADD COLUMN sample_label VARCHAR(40) NULL"),
             ]
             for table, column, ddl in migrations:
                 exists = db.execute(text("""
@@ -958,6 +978,23 @@ class RoundUpdate(BaseModel):
 
 class RoundsUpdate(BaseModel):
     rounds: List[RoundUpdate] = Field(max_length=2000)
+
+class PapWorkloadSetting(BaseModel):
+    pap_id: str = Field(max_length=36)
+    enabled: bool
+    uniform: bool = True
+    sample_label: Optional[str] = Field(default=None, max_length=40)
+
+class WorkloadSettingsUpdate(BaseModel):
+    paps: List[PapWorkloadSetting] = Field(max_length=1000)
+
+class WorkloadRow(BaseModel):
+    period: str = Field(max_length=32)          # a period of the PAP, or "all" (uniform workload)
+    workload: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+    responded: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+
+class WorkloadUpdate(BaseModel):
+    rows: List[WorkloadRow] = Field(max_length=100)
 
 # ─────────────────────────────────────────────
 # Rating settings (per PAP year)
@@ -1843,6 +1880,7 @@ def delete_pap(id: str, request: Request, user=Depends(verify_session), db: Sess
         db.execute(text("DELETE FROM pap_monitoring WHERE pap_id = :id"), {"id": id})
         db.execute(text("DELETE FROM pap_focal_persons WHERE pap_id = :id"), {"id": id})
         db.execute(text("DELETE FROM pap_rounds WHERE pap_id = :id"), {"id": id})
+        db.execute(text("DELETE FROM pap_workload WHERE pap_id = :id"), {"id": id})
         db.execute(text("DELETE FROM paps WHERE id = :id"), {"id": id})
         db.commit()
         audit(db, "pap.deleted", actor=user, target=id, request=request)
@@ -2272,8 +2310,12 @@ def copy_paps_to_year(body: PapCopyYear, request: Request, user=Depends(verify_s
                 continue
             new_pap_id = str(uuid.uuid4())
             db.execute(
-                text("INSERT INTO paps (id, name, service, year) VALUES (:id, :name, :service, :year)"),
-                {"id": new_pap_id, "name": pap.name, "service": pap.service, "year": to_year},
+                text("INSERT INTO paps (id, name, service, year, workload_enabled, workload_uniform, sample_label) "
+                     "VALUES (:id, :name, :service, :year, :we, :wu, :sl)"),
+                {"id": new_pap_id, "name": pap.name, "service": pap.service, "year": to_year,
+                 "we": bool(getattr(pap, "workload_enabled", False)),
+                 "wu": bool(getattr(pap, "workload_uniform", True)),
+                 "sl": getattr(pap, "sample_label", None)},
             )
             acts = db.execute(
                 text("SELECT * FROM pap_monitoring WHERE pap_id = :pid ORDER BY sort_order, deadline"), {"pid": pap.id}
@@ -2539,6 +2581,140 @@ def save_rating_rounds(year: int, body: RoundsUpdate, request: Request, user=Dep
         raise server_error("Error saving the rounds", e)
     audit(db, "rating_rounds.saved", actor=user, target=str(year), request=request)
     return {"year": year, "rounds": _year_rounds(db, year), "locked": False}
+
+# ─────────────────────────────────────────────
+# Workload: settings per PAP (RSSO/SuperAdmin, on Rating Settings) and figures per
+# PAP, province and period (PSO for their province, RSSO, SuperAdmin — per the
+# year's permissions grid, "workload" row).
+# ─────────────────────────────────────────────
+def _pap_periods(db, pap_id: str) -> list:
+    """The periods a PAP's activities fall in, in calendar order."""
+    rows = db.execute(text("SELECT DISTINCT activity_type, quarter, month FROM pap_monitoring WHERE pap_id = :p"),
+                      {"p": pap_id}).fetchall()
+    order = {p: i for i, p in enumerate(PERIOD_ORDER)}
+    return sorted({_period_of(r.activity_type, r.quarter, r.month) for r in rows}, key=lambda p: order.get(p, 99))
+
+def _workload_settings(pap) -> dict:
+    return {
+        "enabled": bool(pap.workload_enabled),
+        "uniform": bool(pap.workload_uniform),
+        "sample_label": pap.sample_label or "samples",
+    }
+
+@app.get("/api/workload-settings/{year}")
+def get_workload_settings(year: int, user=Depends(verify_session), db: Session = Depends(get_db)):
+    year = _clean_year(year)
+    paps = db.execute(text(
+        "SELECT id, name, workload_enabled, workload_uniform, sample_label FROM paps WHERE year = :y ORDER BY name"
+    ), {"y": year}).fetchall()
+    return {
+        "year": year,
+        "locked": _year_locked(db, year),
+        "paps": [{"pap_id": p.id, "pap_name": p.name, **_workload_settings(p)} for p in paps],
+    }
+
+@app.put("/api/workload-settings/{year}")
+def save_workload_settings(year: int, body: WorkloadSettingsUpdate, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+    year = _clean_year(year)
+    _refuse_if_locked(db, year)
+    ids = {r.id for r in db.execute(text("SELECT id FROM paps WHERE year = :y"), {"y": year}).fetchall()}
+    try:
+        for p in body.paps:
+            if p.pap_id not in ids:
+                raise HTTPException(status_code=400, detail="Some PAPs are no longer in this year. Reload the page and try again.")
+            label = " ".join((p.sample_label or "").split()) or None
+            db.execute(text(
+                "UPDATE paps SET workload_enabled = :e, workload_uniform = :u, sample_label = :l WHERE id = :id"
+            ), {"e": p.enabled, "u": p.uniform, "l": label, "id": p.pap_id})
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        raise server_error("Error saving the workload settings", e)
+    audit(db, "workload_settings.saved", actor=user, target=str(year), request=request)
+    return get_workload_settings(year, user, db)
+
+@app.get("/api/paps/{pap_id}/workload")
+def get_pap_workload(pap_id: str, user=Depends(verify_session), db: Session = Depends(get_db)):
+    pap = db.execute(text(
+        "SELECT id, year, workload_enabled, workload_uniform, sample_label FROM paps WHERE id = :id"
+    ), {"id": pap_id}).fetchone()
+    if not pap:
+        raise HTTPException(status_code=404, detail="PAP not found")
+    rows = db.execute(text(
+        "SELECT office, period, workload, responded FROM pap_workload WHERE pap_id = :p"
+    ), {"p": pap_id}).fetchall()
+    return {
+        "pap_id": pap_id,
+        "settings": _workload_settings(pap),
+        "periods": _pap_periods(db, pap_id),
+        "rows": [dict(r._mapping) for r in rows],
+    }
+
+@app.put("/api/paps/{pap_id}/workload/{office}")
+def save_pap_workload(pap_id: str, office: str, body: WorkloadUpdate, request: Request, user=Depends(verify_session), db: Session = Depends(get_db)):
+    """Save one province's workload and samples responded for a PAP. Rows left out stay
+    as they are; a row with both values empty is cleared."""
+    if office not in PSO_OFFICES:
+        raise HTTPException(status_code=400, detail=f"Unknown province: {office}")
+    pap = db.execute(text(
+        "SELECT id, year, workload_enabled, workload_uniform FROM paps WHERE id = :id"
+    ), {"id": pap_id}).fetchone()
+    if not pap:
+        raise HTTPException(status_code=404, detail="PAP not found")
+    if user.portal_role == "PSO" and user.office != office:
+        raise HTTPException(status_code=403, detail="PSO accounts can only enter workload for their own province.")
+    _refuse_if_locked(db, pap.year)
+    info = _rating_settings(db, pap.year)
+    if not _may_edit(user, info["settings"], "workload"):
+        raise HTTPException(status_code=403, detail="Your account can't change the workload for this year (see Rating Settings → Who edits what).")
+    if not pap.workload_enabled:
+        raise HTTPException(status_code=400, detail="Workload is off for this PAP. RSSO can turn it on in Rating Settings.")
+
+    periods = set(_pap_periods(db, pap_id))
+    allowed = periods | ({"all"} if pap.workload_uniform else set())
+    for r in body.rows:
+        if r.period not in allowed:
+            raise HTTPException(status_code=400, detail=f"Unknown period for this PAP: {r.period}")
+    # Check responded against the workload that applies to each period.
+    existing = {
+        row.period: row
+        for row in db.execute(text(
+            "SELECT period, workload, responded FROM pap_workload WHERE pap_id = :p AND office = :o"
+        ), {"p": pap_id, "o": office}).fetchall()
+    }
+    sent = {r.period: r for r in body.rows}
+    def workload_of(period):
+        key = "all" if pap.workload_uniform else period
+        if key in sent:
+            return sent[key].workload
+        return existing[key].workload if key in existing else None
+    for r in body.rows:
+        if r.period == "all" or r.responded is None:
+            continue
+        w = workload_of(r.period)
+        if w is not None and r.responded > w:
+            label = "the one-time round" if r.period == "one-time" else r.period
+            raise HTTPException(status_code=400, detail=f"{label}: samples responded ({r.responded}) can't be more than the workload ({w}).")
+    try:
+        for r in body.rows:
+            params = {"p": pap_id, "o": office, "period": r.period, "w": r.workload, "r": r.responded, "by": user.id}
+            if r.workload is None and r.responded is None:
+                db.execute(text("DELETE FROM pap_workload WHERE pap_id = :p AND office = :o AND period = :period"), params)
+            elif r.period in existing:
+                db.execute(text("UPDATE pap_workload SET workload = :w, responded = :r, updated_by = :by "
+                                "WHERE pap_id = :p AND office = :o AND period = :period"), params)
+            else:
+                db.execute(text("INSERT INTO pap_workload (pap_id, office, period, workload, responded, updated_by) "
+                                "VALUES (:p, :o, :period, :w, :r, :by)"), params)
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise server_error("Error saving the workload", e)
+    audit(db, "workload.saved", actor=user, target=f"{pap_id} {office}", request=request)
+    return get_pap_workload(pap_id, user, db)
 
 @app.put("/api/rating-settings/{year}/lock")
 def set_year_lock(year: int, body: YearLockUpdate, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):

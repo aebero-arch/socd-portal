@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Globe, UserRound, UserCog } from "lucide-react";
-import type { FocalAssignment, Pap, PapActivity, PapSubmission, PortalRole, RatingSettings, StaffOption } from "@/lib/types";
+import type { FocalAssignment, Pap, PapActivity, PapSubmission, PapWorkload, PortalRole, RatingSettings, StaffOption } from "@/lib/types";
 import { PSO_OFFICES, REGIONAL_FOCAL } from "@/lib/types";
 import FocalPersonsModal from "../../pap-config/focal-persons-modal";
 import AllProvincesTab from "./all-provinces-tab";
@@ -25,6 +25,8 @@ interface Props {
   locked: boolean;
   /** The year's rating settings (permissions grid); null if they couldn't be loaded. */
   ratingSettings: RatingSettings | null;
+  /** Workload settings and every province's figures; null if they couldn't be loaded. */
+  initialWorkload: PapWorkload | null;
 }
 
 export default function PapDetailClient({
@@ -39,6 +41,7 @@ export default function PapDetailClient({
   ratingsReleased,
   locked,
   ratingSettings,
+  initialWorkload,
 }: Props) {
   const isRSSO         = userRole === "RSSO" || userRole === "SuperAdmin";
   const isPSO          = userRole === "PSO";
@@ -53,6 +56,7 @@ export default function PapDetailClient({
   const [activities,   setActivities]   = useState<PapActivity[]>(initialActivities);
   const [submissions,  setSubmissions]  = useState<PapSubmission[]>(initialSubmissions);
   const [focal,        setFocal]        = useState<FocalAssignment[]>(initialFocal);
+  const [workload,     setWorkload]     = useState<PapWorkload | null>(initialWorkload);
   // Which focal persons dialog is open: a province's (from its tab) or the regional pair.
   const [editingFocal, setEditingFocal] = useState<null | "province" | "regional">(null);
   const regional = focal.find((f) => f.office === REGIONAL_FOCAL);
@@ -181,6 +185,9 @@ export default function PapDetailClient({
           showRatings={showRatings}
           locked={locked}
           ratingSettings={ratingSettings}
+          userOffice={userOffice}
+          workload={workload}
+          onWorkloadChange={setWorkload}
           onActivitiesChange={setActivities}
           onSubmissionsChange={setSubmissions}
         />

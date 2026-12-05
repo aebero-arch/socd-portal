@@ -151,6 +151,46 @@ export type RatingRound = {
 
 export type RatingRoundsInfo = { year: number; rounds: RatingRound[]; locked: boolean };
 
+// ── Workload ─────────────────────────────────────────────────────────────────
+/** Per PAP: whether workload is tracked, whether it is the same every period, and
+ *  what a sample is called ("households", "establishments", ...). */
+export type WorkloadSettings = { enabled: boolean; uniform: boolean; sample_label: string };
+
+export type PapWorkloadSetting = WorkloadSettings & { pap_id: string; pap_name: string };
+export type WorkloadSettingsInfo = { year: number; locked: boolean; paps: PapWorkloadSetting[] };
+
+/** One province's figures for one period, or for "all" periods (uniform workload). */
+export type WorkloadRow = { office: string; period: string; workload: number | null; responded: number | null };
+
+export type PapWorkload = {
+  pap_id: string;
+  settings: WorkloadSettings;
+  /** The PAP's periods in calendar order: months, Q1–Q4, "one-time". */
+  periods: string[];
+  rows: WorkloadRow[];
+};
+
+/** The period an activity belongs to: its month, its quarter, or "one-time". */
+export function periodOf(a: Pick<PapActivity, "activity_type" | "quarter" | "month">): string {
+  if (a.activity_type === "monthly" && a.month) return a.month;
+  if (a.activity_type === "quarterly" && a.quarter) return a.quarter;
+  return "one-time";
+}
+
+/** A province's workload and responded for one period, and the response rate (%, 1 decimal). */
+export function workloadFor(
+  data: PapWorkload | null,
+  office: string,
+  period: string
+): { workload: number | null; responded: number | null; rate: number | null } {
+  if (!data?.settings.enabled) return { workload: null, responded: null, rate: null };
+  const row = (p: string) => data.rows.find((r) => r.office === office && r.period === p);
+  const workload = (data.settings.uniform ? row("all") : row(period))?.workload ?? null;
+  const responded = row(period)?.responded ?? null;
+  const rate = workload && responded != null ? Math.round((responded / workload) * 1000) / 10 : null;
+  return { workload, responded, rate };
+}
+
 /** "January", "Q1", "One-time". */
 export function periodLabel(period: string): string {
   return period === "one-time" ? "One-time" : period;

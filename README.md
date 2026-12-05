@@ -103,11 +103,23 @@ On every activity form, **Rated for** offers IPCR, Field Awards (one category) o
 as its round's **Narrative Report** or **Data Files**, or left untagged; each PAP
 has at most one of each per month or quarter (the API refuses a second one).
 
-A **round** is a PAP + period with a tagged NR and/or DF. Rating Settings lists the
-year's rounds with their **weight** and **survey domain** (Provincial / Regional /
-National) and shows the total against the manual's 50. Only Provincial rounds are
-rated per province. The import template's FA Output, Round Weight, Survey Domain and
-Monitoring Only columns set the same things. Copying a year copies the rounds too.
+A **round** is a PAP + period with a tagged NR and/or DF. Each province is rated
+over all of the year's rounds (for the mid-year and year-end reviews), so Rating
+Settings lists the rounds with their **weight** and shows the total against 100.
+Survey domain (the regional side of the PSA matrix) is set aside for now; the API
+still stores it. The import template's FA Output, Round Weight and Monitoring Only
+columns set the same things. Copying a year copies the rounds too.
+
+### Workload
+
+Rating Settings → **Workload** turns workload on per PAP, sets whether it is the
+same every period or set per period, and names the samples (households,
+establishments, ...). On a PAP's page, each province tab then has a **Workload**
+panel: target samples and samples responded per period, with the response rate
+worked out (responded ÷ workload). For those PAPs the Response Rate column and the
+edit form show that rate instead of a typed one. Who may enter the figures follows
+the "workload" row of the permissions grid (PSO only for their own province);
+responded can't exceed the workload; a locked year refuses changes.
 
 ### Rating Settings and the year lock
 

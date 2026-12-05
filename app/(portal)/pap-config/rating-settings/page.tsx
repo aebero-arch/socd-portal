@@ -8,6 +8,8 @@ import { pickYear } from "@/lib/types";
 import { getRatingRounds, getRatingSettings } from "@/lib/rating-settings-actions";
 import RatingSettingsClient from "./rating-settings-client";
 import RoundsSection from "./rounds-section";
+import WorkloadSection from "./workload-section";
+import { getWorkloadSettings } from "@/lib/workload-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +27,12 @@ export default async function RatingSettingsPage({ searchParams }: Props) {
   await requireAccess("/pap-config");
 
   const year = pickYear(yearParam, new Date().getFullYear());
-  const [info, me, rounds] = await Promise.all([getRatingSettings(year), getMe(), getRatingRounds(year)]);
+  const [info, me, rounds, workload] = await Promise.all([
+    getRatingSettings(year),
+    getMe(),
+    getRatingRounds(year),
+    getWorkloadSettings(year),
+  ]);
   const thisYear = new Date().getFullYear();
 
   return (
@@ -51,6 +58,7 @@ export default async function RatingSettingsPage({ searchParams }: Props) {
         <div className="space-y-5 pb-24">
           <RatingSettingsClient key={year} info={info} userRole={me?.portal_role ?? null} />
           <RoundsSection key={`rounds-${year}`} year={year} info={rounds} />
+          <WorkloadSection key={`workload-${year}`} year={year} info={workload} />
         </div>
       ) : (
         <div className="border border-border rounded-xl bg-surface p-10 text-center text-sm text-ink-400">
