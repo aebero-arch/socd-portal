@@ -1,11 +1,18 @@
-fastapi>=0.110.0
-uvicorn>=0.28.0
-python-dotenv>=1.0.1
-pydantic>=2.6.4
-pydantic-settings>=2.2.1
-email-validator>=2.1.1
-SQLAlchemy>=2.0.0
-PyMySQL>=1.1.0
-mysql-connector-python>=8.0.0
-bcrypt>=4.0.0
-PyJWT>=2.8.0
+# Exact versions: the set the dev API last installed and ran with (3 Dec 2026).
+# Open-ended ranges (>=) let a new release in on any deploy; a FastAPI telemetry
+# change on 5 Dec 2026 broke every request that way. Upgrade on purpose: change a
+# version here, deploy to dev, test, then merge to main.
+fastapi==0.165.0
+starlette==1.10.0
+uvicorn==0.55.0
+python-dotenv==1.2.4
+pydantic==2.14.4
+pydantic-core==2.50.5
+pydantic-settings==2.16.3
+email-validator==2.4.0
+SQLAlchemy==2.1.9
+PyMySQL==1.2.4
+mysql-connector-python==26.10.0
+bcrypt==5.1.0
+PyJWT==2.15.1
+opentelemetry-api==1.45.3
