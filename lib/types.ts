@@ -199,3 +199,70 @@ export type AnnouncementInput = {
   link_url: string | null;
   pinned: boolean;
 };
+
+// ── Rating settings (per PAP year) ───────────────────────────────────────────
+// Mirrors DEFAULT_RATING_SETTINGS in backend/main.py. RSSO and SuperAdmin edit
+// them on PAP Configuration → Rating Settings.
+export type TimelinessScale = {
+  /** Points by days late: the first band whose max_days_late covers it. */
+  bands: { max_days_late: number; points: number }[];
+  /** Later than every band. */
+  later_points: number;
+  not_submitted_points: number;
+};
+
+export type RatingSettings = {
+  general: {
+    day_count: "calendar" | "working";
+    holidays: { date: string; name: string }[];
+    decimals: number;
+    cap_100: boolean;
+  };
+  household: {
+    weights: { tnr: number; qlnr: number; tdf: number; qldf: number };
+    nr_timeliness: TimelinessScale;
+    df_timeliness: TimelinessScale;
+    nr_topics: string[];
+    /** Points by number of topics covered: index 0 = none … last = all. */
+    topic_points: number[];
+    /** Points by share of households with errors; upper limits inclusive. */
+    error_bands: { max_pct: number; points: number }[];
+    above_points: number;
+    error_entry: "percent" | "count";
+    classes: { code: string; name: string; multiplier: number }[];
+    province_class: Record<string, string>;
+    missing_output: "strict" | "reweight";
+  };
+  /** Who may edit each input besides SuperAdmin, who always may. */
+  permissions: Record<PermissionKey, { pso: boolean; rsso: boolean }>;
+};
+
+export type PermissionKey = "actual_dates" | "nr_topics" | "error_rate" | "extension" | "workload";
+
+export const PERMISSION_ROWS: { key: PermissionKey; label: string }[] = [
+  { key: "actual_dates", label: "Actual start/end dates (NR / DF submission)" },
+  { key: "nr_topics", label: "Narrative report topics covered" },
+  { key: "error_rate", label: "Data file error rate (or households with errors)" },
+  { key: "extension", label: "Approved extension date" },
+  { key: "workload", label: "Workload and samples responded" },
+];
+
+export type RatingSettingsInfo = {
+  year: number;
+  settings: RatingSettings;
+  /** False while the year still uses a copy of an earlier year's settings or the defaults. */
+  saved: boolean;
+  locked: boolean;
+  locked_at: string | null;
+  locked_by_name: string | null;
+};
+
+/** Whether a role may edit an input under a year's permissions grid. */
+export function mayEdit(role: PortalRole | null, settings: RatingSettings | null, key: PermissionKey): boolean {
+  if (role === "SuperAdmin") return true;
+  const perm = settings?.permissions[key];
+  if (!perm) return false;
+  if (role === "RSSO") return perm.rsso;
+  if (role === "PSO") return perm.pso;
+  return false;
+}

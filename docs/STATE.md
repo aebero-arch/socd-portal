@@ -91,6 +91,21 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
   `lib/nav.ts`) until the Field Awards ratings are built; it will follow this
   switch again then.
 
+### Rating settings and year lock
+`backend/main.py` → `rating_settings` table, `DEFAULT_RATING_SETTINGS`, `_rating_settings`, `_check_rating_settings`, `_refuse_if_locked`, `_may_edit`
+
+```
+no row (copy of latest earlier year, or defaults) ──save──► saved
+saved ──lock──► locked ──unlock──► saved        (locking with no row saves the settings in force)
+```
+
+- Locked: 423 from every change to that year's PAPs, activities, submissions and
+  settings; focal persons and activity order stay editable.
+- Permissions: SuperAdmin always may. RSSO may switch any permission off; turning
+  an RSSO permission on needs SuperAdmin (403).
+- Actual dates: only a change is checked against the grid, so a form that sends
+  them back unchanged still saves.
+
 ### Activity dates
 `backend/main.py` → `_insert_activity`, `_check_date_range`, `upsert_submission`
 

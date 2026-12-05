@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Globe, UserRound, UserCog } from "lucide-react";
-import type { FocalAssignment, Pap, PapActivity, PapSubmission, PortalRole, StaffOption } from "@/lib/types";
+import type { FocalAssignment, Pap, PapActivity, PapSubmission, PortalRole, RatingSettings, StaffOption } from "@/lib/types";
 import { PSO_OFFICES, REGIONAL_FOCAL } from "@/lib/types";
 import FocalPersonsModal from "../../pap-config/focal-persons-modal";
 import AllProvincesTab from "./all-provinces-tab";
@@ -21,6 +21,10 @@ interface Props {
   staff: StaffOption[];
   /** Whether RSSO has released this PAP year's ratings to PSO accounts. */
   ratingsReleased: boolean;
+  /** The PAP's year is locked: submissions can't be edited. */
+  locked: boolean;
+  /** The year's rating settings (permissions grid); null if they couldn't be loaded. */
+  ratingSettings: RatingSettings | null;
 }
 
 export default function PapDetailClient({
@@ -33,6 +37,8 @@ export default function PapDetailClient({
   initialFocal,
   staff,
   ratingsReleased,
+  locked,
+  ratingSettings,
 }: Props) {
   const isRSSO         = userRole === "RSSO" || userRole === "SuperAdmin";
   const isPSO          = userRole === "PSO";
@@ -173,6 +179,8 @@ export default function PapDetailClient({
           submissions={submissions}
           userRole={userRole}
           showRatings={showRatings}
+          locked={locked}
+          ratingSettings={ratingSettings}
           onActivitiesChange={setActivities}
           onSubmissionsChange={setSubmissions}
         />

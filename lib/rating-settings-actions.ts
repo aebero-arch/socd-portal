@@ -1,0 +1,70 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { backendUrl, getAuthorizationHeaders, getServerToken } from "@/lib/api/server";
+import type { RatingSettings, RatingSettingsInfo } from "@/lib/types";
+
+async function headers(): Promise<Record<string, string>> {
+  const token = await getServerToken();
+  if (!token) throw new Error("Unauthorized: No active session.");
+  return { "Content-Type": "application/json", ...getAuthorizationHeaders(token) };
+}
+
+/** A year's rating settings, permissions and lock; null if they couldn't be loaded. */
+export async function getRatingSettings(year: number): Promise<RatingSettingsInfo | null> {
+  try {
+    const res = await fetch(`${backendUrl}/api/rating-settings/${year}`, { headers: await headers(), cache: "no-store" });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Save a year's rating settings (SuperAdmin/RSSO). */
+export async function saveRatingSettings(
+  year: number,
+  settings: RatingSettings
+): Promise<{ success: boolean; error?: string; data?: RatingSettingsInfo }> {
+  try {
+    const res = await fetch(`${backendUrl}/api/rating-settings/${year}`, {
+      method: "PUT",
+      headers: await headers(),
+      body: JSON.stringify(settings),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const detail = Array.isArray(data.detail)
+        ? "Some values are out of range. Check the numbers and try again."
+        : data.detail;
+      return { success: false, error: detail || "Failed to save the settings" };
+    }
+    revalidatePath("/pap-config/rating-settings");
+    revalidatePath("/monitoring/[papId]", "page");
+    return { success: true, data };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+/** Lock or unlock a year (SuperAdmin/RSSO). */
+export async function setYearLock(
+  year: number,
+  locked: boolean
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${backendUrl}/api/rating-settings/${year}/lock`, {
+      method: "PUT",
+      headers: await headers(),
+      body: JSON.stringify({ locked }),
+    });
+    const data = await res.json();
+    if (!res.ok) return { success: false, error: data.detail || "Failed to save the lock" };
+    revalidatePath("/monitoring");
+    revalidatePath("/monitoring/[papId]", "page");
+    revalidatePath("/pap-config");
+    revalidatePath("/pap-config/rating-settings");
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}

@@ -4,10 +4,10 @@ import { useState, useTransition, useCallback, Fragment } from "react";
 import { DELIVERABLE_LABEL, deliverableState, todayInManila } from "@/lib/deliverable";
 import {
   Filter,
-  RefreshCw, Edit2, CalendarDays, Calculator, Construction,
+  RefreshCw, Edit2, CalendarDays, Calculator, Construction, Lock,
 } from "lucide-react";
-import type { Pap, PapActivity, PapSubmission, PortalRole } from "@/lib/types";
-import { fmtDateRange } from "@/lib/types";
+import type { Pap, PapActivity, PapSubmission, PortalRole, RatingSettings } from "@/lib/types";
+import { fmtDateRange, mayEdit } from "@/lib/types";
 import { upsertSubmission, getActivities, getSubmissions } from "@/lib/monitoring-actions";
 import ResponseRateCalculator from "./response-rate-calculator";
 import { Dialog, DialogActions, FormError } from "@/components/dialog";
@@ -181,11 +181,13 @@ interface EditModalProps {
   submission: PapSubmission | undefined;
   office: string;
   userRole: PortalRole | null;
+  /** From the year's permissions grid. */
+  canEditActualDates: boolean;
   onClose: () => void;
   onSave: (patch: Parameters<typeof upsertSubmission>[2]) => Promise<void>;
 }
 
-function SubmissionEditModal({ activity, submission, office, userRole, onClose, onSave }: EditModalProps) {
+function SubmissionEditModal({ activity, submission, office, userRole, canEditActualDates, onClose, onSave }: EditModalProps) {
   const isRSSO = userRole === "RSSO" || userRole === "SuperAdmin";
   const isPSO  = userRole === "PSO";
 
@@ -245,7 +247,11 @@ function SubmissionEditModal({ activity, submission, office, userRole, onClose, 
           <span className="font-mono text-ink font-semibold">{fmtDateRange(activity.start_date, activity.deadline)}</span>
         </div>
 
-        {/* Actual dates — all roles. Both or neither; they may be the same day. */}
+        {/* Actual dates: both or neither; they may be the same day. Who may change them
+            follows the year's permissions grid (Rating Settings). */}
+        {!canEditActualDates && (
+          <p className="text-[11px] text-ink-400 -mb-1">Your account can&apos;t change the actual dates for this year.</p>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className={labelCls}>Actual start date</label>
@@ -253,6 +259,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, onClose, 
               type="date"
               value={actualStart}
               max={actualSubmission || undefined}
+              disabled={!canEditActualDates}
               onChange={(e) => setActualStart(e.target.value)}
               className={inputCls}
             />
@@ -263,6 +270,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, onClose, 
               type="date"
               value={actualSubmission}
               min={actualStart || undefined}
+              disabled={!canEditActualDates}
               onChange={(e) => {
                 setActualSubmission(e.target.value);
                 if (!actualStart && e.target.value) setActualStart(e.target.value);
@@ -351,6 +359,9 @@ interface Props {
   userRole: PortalRole | null;
   /** RSSO always; PSO once RSSO releases this PAP year's ratings. */
   showRatings: boolean;
+  /** The year is locked: no edits. */
+  locked: boolean;
+  ratingSettings: RatingSettings | null;
   onActivitiesChange: (acts: PapActivity[]) => void;
   onSubmissionsChange: (subs: PapSubmission[]) => void;
 }
@@ -362,6 +373,8 @@ export default function ProvinceTab({
   submissions,
   userRole,
   showRatings,
+  locked,
+  ratingSettings,
   onActivitiesChange,
   onSubmissionsChange,
 }: Props) {
@@ -486,6 +499,13 @@ export default function ProvinceTab({
           {userRole ?? "Guest"} role
         </span>
       </div>
+
+      {locked && (
+        <div role="status" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <Lock size={14} className="mt-0.5 shrink-0" />
+          <span>{pap.year} is locked, so submissions can&apos;t be edited.</span>
+        </div>
+      )}
 
       {showRatings && (
         <div role="note" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -638,8 +658,9 @@ export default function ProvinceTab({
                           <td className="px-3 py-3">
                             <button
                               onClick={() => setEditingAct(act)}
-                              className="p-1.5 text-ink-400 hover:text-accent hover:bg-accent-50 rounded transition-colors"
-                              title="Edit submission"
+                              disabled={locked}
+                              className="p-1.5 text-ink-400 hover:text-accent hover:bg-accent-50 rounded transition-colors disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-ink-400"
+                              title={locked ? `${pap.year} is locked` : "Edit submission"}
                             >
                               <Edit2 size={13} />
                             </button>
@@ -665,6 +686,7 @@ export default function ProvinceTab({
           submission={subMap.get(editingAct.id)}
           office={office}
           userRole={userRole}
+          canEditActualDates={mayEdit(userRole, ratingSettings, "actual_dates")}
           onClose={() => setEditingAct(null)}
           onSave={(patch) => handleSave(editingAct.id, patch)}
         />

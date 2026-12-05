@@ -1,0 +1,673 @@
+"use client";
+
+import { useState } from "react";
+import type { ReactNode } from "react";
+import { Lock, Plus, Save, Trash2, Check, AlertCircle } from "lucide-react";
+import { useSaveStatus } from "@/lib/form-status";
+import { saveRatingSettings } from "@/lib/rating-settings-actions";
+import { PERMISSION_ROWS, PSO_OFFICES } from "@/lib/types";
+import type { PortalRole, RatingSettings, RatingSettingsInfo, TimelinessScale } from "@/lib/types";
+
+const inputCls =
+  "rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50";
+const numCls = `${inputCls} w-20 text-right font-mono`;
+const smallBtn =
+  "inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border text-xs font-mono text-ink-400 hover:text-accent hover:border-accent/40 transition-colors cursor-pointer disabled:opacity-40";
+
+function Section({ title, lead, children }: { title: string; lead?: string; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border border-border bg-surface p-5 space-y-4">
+      <div>
+        <h2 className="font-display font-semibold text-base text-ink">{title}</h2>
+        {lead && <p className="mt-0.5 text-xs text-ink-400">{lead}</p>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div>
+      <p className="text-[10px] font-mono uppercase tracking-wider text-ink-700 mb-1">{label}</p>
+      {children}
+      {hint && <p className="mt-1 text-[11px] text-ink-400">{hint}</p>}
+    </div>
+  );
+}
+
+/** A number box that keeps what's typed and reports a number (NaN while empty). */
+function Num({
+  value,
+  onChange,
+  step = 1,
+  min,
+  max,
+  disabled,
+  label,
+}: {
+  value: number;
+  onChange: (n: number) => void;
+  step?: number;
+  min?: number;
+  max?: number;
+  disabled?: boolean;
+  label: string;
+}) {
+  return (
+    <input
+      type="number"
+      aria-label={label}
+      className={numCls}
+      value={Number.isNaN(value) ? "" : value}
+      step={step}
+      min={min}
+      max={max}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value === "" ? NaN : Number(e.target.value))}
+    />
+  );
+}
+
+/** Days late → points, as an editable list of bands plus "later" and "not submitted". */
+function TimelinessEditor({
+  scale,
+  onChange,
+  disabled,
+  what,
+}: {
+  scale: TimelinessScale;
+  onChange: (s: TimelinessScale) => void;
+  disabled: boolean;
+  what: string;
+}) {
+  const setBand = (i: number, key: "max_days_late" | "points", v: number) =>
+    onChange({ ...scale, bands: scale.bands.map((b, j) => (j === i ? { ...b, [key]: v } : b)) });
+  return (
+    <div className="space-y-1.5">
+      {scale.bands.map((b, i) => (
+        <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-ink-400 w-24">{i === 0 ? "On time, or up to" : "Up to"}</span>
+          <Num label={`${what} band ${i + 1} days late`} value={b.max_days_late} min={0} max={365} disabled={disabled} onChange={(v) => setBand(i, "max_days_late", v)} />
+          <span className="text-ink-400">days late →</span>
+          <Num label={`${what} band ${i + 1} points`} value={b.points} min={0} max={5} step={0.5} disabled={disabled} onChange={(v) => setBand(i, "points", v)} />
+          <span className="text-ink-400">points</span>
+          {scale.bands.length > 1 && (
+            <button
+              type="button"
+              aria-label={`Remove ${what} band ${i + 1}`}
+              disabled={disabled}
+              onClick={() => onChange({ ...scale, bands: scale.bands.filter((_, j) => j !== i) })}
+              className="p-1 text-ink-400 hover:text-red-500 cursor-pointer disabled:opacity-40"
+            >
+              <Trash2 size={13} />
+            </button>
+          )}
+        </div>
+      ))}
+      <button
+        type="button"
+        disabled={disabled || scale.bands.length >= 10}
+        className={smallBtn}
+        onClick={() => {
+          const last = scale.bands[scale.bands.length - 1];
+          onChange({ ...scale, bands: [...scale.bands, { max_days_late: (last?.max_days_late ?? 0) + 1, points: 0 }] });
+        }}
+      >
+        <Plus size={12} /> Add band
+      </button>
+      <div className="flex flex-wrap items-center gap-2 text-sm pt-1">
+        <span className="text-ink-400 w-24">Later than that</span>
+        <Num label={`${what} later points`} value={scale.later_points} min={0} max={5} step={0.5} disabled={disabled} onChange={(v) => onChange({ ...scale, later_points: v })} />
+        <span className="text-ink-400">points</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-ink-400 w-24">Not submitted</span>
+        <Num label={`${what} not submitted points`} value={scale.not_submitted_points} min={0} max={5} step={0.5} disabled={disabled} onChange={(v) => onChange({ ...scale, not_submitted_points: v })} />
+        <span className="text-ink-400">points</span>
+      </div>
+    </div>
+  );
+}
+
+/** Problems the page can spot before saving (the API checks them again). */
+function problems(s: RatingSettings): string[] {
+  const out: string[] = [];
+  const nums = (xs: number[]) => xs.some((x) => Number.isNaN(x));
+  const h = s.household;
+  const w = h.weights;
+  if (nums([w.tnr, w.qlnr, w.tdf, w.qldf]) || Math.abs(w.tnr + w.qlnr + w.tdf + w.qldf - 100) > 0.001) {
+    out.push("The four component weights must add up to 100.");
+  }
+  for (const [label, sc] of [
+    ["Narrative report timeliness", h.nr_timeliness],
+    ["Data files timeliness", h.df_timeliness],
+  ] as const) {
+    const days = sc.bands.map((b) => b.max_days_late);
+    if (nums([...days, ...sc.bands.map((b) => b.points), sc.later_points, sc.not_submitted_points])) {
+      out.push(`${label}: fill in every number.`);
+    } else if (days.some((d, i) => i > 0 && d <= days[i - 1])) {
+      out.push(`${label}: list the bands from fewest to most days late, each different.`);
+    }
+  }
+  const pcts = h.error_bands.map((b) => b.max_pct);
+  if (nums([...pcts, ...h.error_bands.map((b) => b.points), h.above_points])) {
+    out.push("Error-rate bands: fill in every number.");
+  } else if (pcts.some((p, i) => i > 0 && p <= pcts[i - 1])) {
+    out.push("Error-rate bands: list them from lowest to highest, each different.");
+  }
+  if (h.nr_topics.some((t) => !t.trim())) out.push("Every narrative report topic needs a name.");
+  if (nums(h.topic_points)) out.push("Give points for each number of topics covered.");
+  const codes = h.classes.map((c) => c.code.trim().toUpperCase());
+  if (codes.some((c) => !c) || new Set(codes).size !== codes.length) out.push("Each province class needs a different code.");
+  if (nums(h.classes.map((c) => c.multiplier))) out.push("Each province class needs a multiplier.");
+  if (PSO_OFFICES.some((o) => !codes.includes((h.province_class[o] ?? "").toUpperCase()))) {
+    out.push("Choose a class for each province.");
+  }
+  if (Number.isNaN(s.general.decimals)) out.push("Set the number of decimal places.");
+  return out;
+}
+
+export default function RatingSettingsClient({
+  info,
+  userRole,
+}: {
+  info: RatingSettingsInfo;
+  userRole: PortalRole | null;
+}) {
+  const [settings, setSettings] = useState<RatingSettings>(info.settings);
+  const [saved, setSaved] = useState(info.saved);
+  // The permissions as last saved: RSSO may turn a switch off, but only SuperAdmin
+  // can give RSSO a permission it doesn't have.
+  const [savedPerms, setSavedPerms] = useState(info.settings.permissions);
+  const [newHoliday, setNewHoliday] = useState({ date: "", name: "" });
+  // What was last loaded or saved, to tell whether there are unsaved changes.
+  const [savedJson, setSavedJson] = useState(() => JSON.stringify(info.settings));
+  const dirty = JSON.stringify(settings) !== savedJson;
+  const status = useSaveStatus();
+  const locked = info.locked;
+  const disabled = locked || status.busy;
+  const isSuperAdmin = userRole === "SuperAdmin";
+
+  const g = settings.general;
+  const h = settings.household;
+  const setGeneral = (patch: Partial<RatingSettings["general"]>) =>
+    setSettings((s) => ({ ...s, general: { ...s.general, ...patch } }));
+  const setHousehold = (patch: Partial<RatingSettings["household"]>) =>
+    setSettings((s) => ({ ...s, household: { ...s.household, ...patch } }));
+
+  const weightTotal = h.weights.tnr + h.weights.qlnr + h.weights.tdf + h.weights.qldf;
+  const found = problems(settings);
+
+  async function save() {
+    if (found.length) return status.fail(found[0]);
+    const res = await status.run(() => saveRatingSettings(info.year, settings), "Could not save the settings.");
+    if (res?.data) {
+      setSettings(res.data.settings);
+      setSavedJson(JSON.stringify(res.data.settings));
+      setSavedPerms(res.data.settings.permissions);
+      setSaved(true);
+    }
+  }
+
+  function setTopics(topics: string[]) {
+    // topic_points has one entry per number covered, from none to all.
+    const points = Array.from({ length: topics.length + 1 }, (_, i) => h.topic_points[i] ?? 0);
+    setHousehold({ nr_topics: topics, topic_points: points });
+  }
+
+  return (
+    <div className="space-y-5 pb-24">
+      {locked && (
+        <div role="status" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
+          <Lock size={14} className="mt-0.5 shrink-0" />
+          <span>
+            {info.year} is locked
+            {info.locked_by_name ? ` by ${info.locked_by_name}` : ""}
+            {info.locked_at ? ` on ${new Date(info.locked_at + "Z").toLocaleDateString("en-PH")}` : ""}, so these settings
+            can&apos;t change. RSSO or SuperAdmin can unlock it on PAP Monitoring.
+          </span>
+        </div>
+      )}
+      {!saved && !locked && (
+        <div role="note" className="rounded-lg border border-border bg-surface px-3 py-2.5 text-xs text-ink-400">
+          {info.year} has no saved settings yet. These are carried over from an earlier year, or are the defaults from
+          the 2026 PSA Awards manual. Save to keep them for {info.year}.
+        </div>
+      )}
+
+      <Section title="General" lead="Applies to every rating in this year.">
+        <Field label="Counting days late">
+          <div className="flex flex-wrap gap-4 text-sm">
+            {(["calendar", "working"] as const).map((v) => (
+              <label key={v} className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="radio"
+                  name="day_count"
+                  checked={g.day_count === v}
+                  disabled={disabled}
+                  onChange={() => setGeneral({ day_count: v })}
+                />
+                {v === "calendar" ? "Calendar days" : "Working days (skip weekends and the holidays below)"}
+              </label>
+            ))}
+          </div>
+        </Field>
+
+        <Field
+          label="Holidays"
+          hint="Used for every deadline in this year when counting working days, for all PAPs and categories."
+        >
+          <div className="space-y-1.5">
+            {g.holidays.length === 0 && <p className="text-xs text-ink-400">No holidays added yet.</p>}
+            {g.holidays.map((hd, i) => (
+              <div key={hd.date} className="flex items-center gap-2 text-sm">
+                <span className="font-mono w-28">{hd.date}</span>
+                <span className="flex-1 text-ink-700">{hd.name || "—"}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove holiday ${hd.date}`}
+                  disabled={disabled}
+                  onClick={() => setGeneral({ holidays: g.holidays.filter((_, j) => j !== i) })}
+                  className="p-1 text-ink-400 hover:text-red-500 cursor-pointer disabled:opacity-40"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            ))}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <input
+                type="date"
+                aria-label="Holiday date"
+                className={inputCls}
+                value={newHoliday.date}
+                disabled={disabled}
+                onChange={(e) => setNewHoliday((n) => ({ ...n, date: e.target.value }))}
+              />
+              <input
+                type="text"
+                aria-label="Holiday name"
+                placeholder="Name (optional)"
+                maxLength={100}
+                className={`${inputCls} flex-1 min-w-[180px]`}
+                value={newHoliday.name}
+                disabled={disabled}
+                onChange={(e) => setNewHoliday((n) => ({ ...n, name: e.target.value }))}
+              />
+              <button
+                type="button"
+                className={smallBtn}
+                disabled={disabled || !newHoliday.date || g.holidays.some((x) => x.date === newHoliday.date)}
+                onClick={() => {
+                  setGeneral({
+                    holidays: [...g.holidays, { date: newHoliday.date, name: newHoliday.name.trim() }].sort((a, b) =>
+                      a.date.localeCompare(b.date)
+                    ),
+                  });
+                  setNewHoliday({ date: "", name: "" });
+                }}
+              >
+                <Plus size={12} /> Add holiday
+              </button>
+            </div>
+          </div>
+        </Field>
+
+        <div className="flex flex-wrap gap-8">
+          <Field label="Decimal places shown">
+            <Num label="Decimal places" value={g.decimals} min={0} max={4} disabled={disabled} onChange={(v) => setGeneral({ decimals: v })} />
+          </Field>
+          <Field label="Cap ratings at 100%">
+            <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
+              <input type="checkbox" checked={g.cap_100} disabled={disabled} onChange={(e) => setGeneral({ cap_100: e.target.checked })} />
+              No rating above 100%, as the manual says
+            </label>
+          </Field>
+        </div>
+      </Section>
+
+      <Section
+        title="Field Awards: Household"
+        lead="Each round scores a Narrative Report (NR) and Data Files (DF). Points run from 0 to 5."
+      >
+        <Field label="Component weights (%)" hint={`Total: ${Number.isNaN(weightTotal) ? "—" : weightTotal} (must be 100)`}>
+          <div className="flex flex-wrap gap-4 text-sm">
+            {(
+              [
+                ["tnr", "NR timeliness"],
+                ["qlnr", "NR quality"],
+                ["tdf", "DF timeliness"],
+                ["qldf", "DF quality"],
+              ] as const
+            ).map(([k, label]) => (
+              <label key={k} className="inline-flex items-center gap-2">
+                <span className="text-ink-700">{label}</span>
+                <Num
+                  label={`${label} weight`}
+                  value={h.weights[k]}
+                  min={0}
+                  max={100}
+                  disabled={disabled}
+                  onChange={(v) => setHousehold({ weights: { ...h.weights, [k]: v } })}
+                />
+              </label>
+            ))}
+          </div>
+        </Field>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Field label="NR timeliness: days late → points">
+            <TimelinessEditor what="NR timeliness" scale={h.nr_timeliness} disabled={disabled} onChange={(sc) => setHousehold({ nr_timeliness: sc })} />
+          </Field>
+          <Field label="DF timeliness: days late → points">
+            <TimelinessEditor what="DF timeliness" scale={h.df_timeliness} disabled={disabled} onChange={(sc) => setHousehold({ df_timeliness: sc })} />
+          </Field>
+        </div>
+
+        <Field label="NR required topics">
+          <div className="space-y-1.5">
+            {h.nr_topics.map((t, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <span className="text-xs font-mono text-ink-400 w-4">{i + 1}.</span>
+                <input
+                  type="text"
+                  aria-label={`Topic ${i + 1}`}
+                  maxLength={200}
+                  className={`${inputCls} flex-1`}
+                  value={t}
+                  disabled={disabled}
+                  onChange={(e) => setTopics(h.nr_topics.map((x, j) => (j === i ? e.target.value : x)))}
+                />
+                {h.nr_topics.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label={`Remove topic ${i + 1}`}
+                    disabled={disabled}
+                    onClick={() => setTopics(h.nr_topics.filter((_, j) => j !== i))}
+                    className="p-1 text-ink-400 hover:text-red-500 cursor-pointer disabled:opacity-40"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </div>
+            ))}
+            <button type="button" className={smallBtn} disabled={disabled || h.nr_topics.length >= 10} onClick={() => setTopics([...h.nr_topics, ""])}>
+              <Plus size={12} /> Add topic
+            </button>
+          </div>
+        </Field>
+
+        <Field label="NR quality: topics covered → points" hint="A report with no topics covered scores the same as not submitting.">
+          <div className="flex flex-wrap gap-4 text-sm">
+            {h.topic_points
+              .map((p, i) => ({ p, i }))
+              .reverse()
+              .map(({ p, i }) => (
+                <label key={i} className="inline-flex items-center gap-2">
+                  <span className="text-ink-700">{i === h.nr_topics.length ? `All ${i}` : i === 0 ? "None" : `${i}`}</span>
+                  <Num
+                    label={`Points for ${i} topics`}
+                    value={p}
+                    min={0}
+                    max={5}
+                    step={0.5}
+                    disabled={disabled}
+                    onChange={(v) => setHousehold({ topic_points: h.topic_points.map((x, j) => (j === i ? v : x)) })}
+                  />
+                </label>
+              ))}
+          </div>
+        </Field>
+
+        <Field label="DF quality: households with errors → points" hint="Upper limits are inclusive: 5.0% falls in the 'up to 5%' band.">
+          <div className="space-y-1.5">
+            {h.error_bands.map((b, i) => (
+              <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="text-ink-400 w-24">{i === 0 ? "No errors, or up to" : "Up to"}</span>
+                <Num
+                  label={`Error band ${i + 1} percent`}
+                  value={b.max_pct}
+                  min={0}
+                  max={100}
+                  step={0.5}
+                  disabled={disabled}
+                  onChange={(v) => setHousehold({ error_bands: h.error_bands.map((x, j) => (j === i ? { ...x, max_pct: v } : x)) })}
+                />
+                <span className="text-ink-400">% →</span>
+                <Num
+                  label={`Error band ${i + 1} points`}
+                  value={b.points}
+                  min={0}
+                  max={5}
+                  step={0.5}
+                  disabled={disabled}
+                  onChange={(v) => setHousehold({ error_bands: h.error_bands.map((x, j) => (j === i ? { ...x, points: v } : x)) })}
+                />
+                <span className="text-ink-400">points</span>
+                {h.error_bands.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label={`Remove error band ${i + 1}`}
+                    disabled={disabled}
+                    onClick={() => setHousehold({ error_bands: h.error_bands.filter((_, j) => j !== i) })}
+                    className="p-1 text-ink-400 hover:text-red-500 cursor-pointer disabled:opacity-40"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </div>
+            ))}
+            <button
+              type="button"
+              className={smallBtn}
+              disabled={disabled || h.error_bands.length >= 10}
+              onClick={() => {
+                const last = h.error_bands[h.error_bands.length - 1];
+                setHousehold({ error_bands: [...h.error_bands, { max_pct: (last?.max_pct ?? 0) + 5, points: 0 }] });
+              }}
+            >
+              <Plus size={12} /> Add band
+            </button>
+            <div className="flex flex-wrap items-center gap-2 text-sm pt-1">
+              <span className="text-ink-400 w-24">Above that</span>
+              <Num label="Points above every band" value={h.above_points} min={0} max={5} step={0.5} disabled={disabled} onChange={(v) => setHousehold({ above_points: v })} />
+              <span className="text-ink-400">points</span>
+            </div>
+          </div>
+        </Field>
+
+        <Field label="How error rates are entered">
+          <select
+            className={inputCls}
+            value={h.error_entry}
+            disabled={disabled}
+            onChange={(e) => setHousehold({ error_entry: e.target.value as "percent" | "count" })}
+          >
+            <option value="percent">As a percentage of households</option>
+            <option value="count">As the number of households with errors (the portal divides by samples responded)</option>
+          </select>
+        </Field>
+
+        <Field label="Province classes" hint="Provincial ratings are multiplied by the province's class weight (PCW).">
+          <div className="space-y-1.5">
+            {h.classes.map((c, i) => (
+              <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
+                <input
+                  type="text"
+                  aria-label={`Class ${i + 1} code`}
+                  maxLength={4}
+                  className={`${inputCls} w-16 font-mono uppercase`}
+                  value={c.code}
+                  disabled={disabled}
+                  onChange={(e) => setHousehold({ classes: h.classes.map((x, j) => (j === i ? { ...x, code: e.target.value.toUpperCase() } : x)) })}
+                />
+                <input
+                  type="text"
+                  aria-label={`Class ${i + 1} name`}
+                  maxLength={40}
+                  className={`${inputCls} w-40`}
+                  value={c.name}
+                  disabled={disabled}
+                  onChange={(e) => setHousehold({ classes: h.classes.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })}
+                />
+                <span className="text-ink-400">×</span>
+                <Num
+                  label={`Class ${i + 1} multiplier`}
+                  value={c.multiplier}
+                  min={0.5}
+                  max={2}
+                  step={0.01}
+                  disabled={disabled}
+                  onChange={(v) => setHousehold({ classes: h.classes.map((x, j) => (j === i ? { ...x, multiplier: v } : x)) })}
+                />
+                {h.classes.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label={`Remove class ${c.code}`}
+                    disabled={disabled}
+                    onClick={() => setHousehold({ classes: h.classes.filter((_, j) => j !== i) })}
+                    className="p-1 text-ink-400 hover:text-red-500 cursor-pointer disabled:opacity-40"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </div>
+            ))}
+            <button
+              type="button"
+              className={smallBtn}
+              disabled={disabled || h.classes.length >= 10}
+              onClick={() => setHousehold({ classes: [...h.classes, { code: "", name: "", multiplier: 1 }] })}
+            >
+              <Plus size={12} /> Add class
+            </button>
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {PSO_OFFICES.map((office) => (
+              <label key={office} className="flex items-center justify-between gap-2 text-sm rounded-md border border-border/60 px-3 py-1.5">
+                <span className="text-ink-700">{office}</span>
+                <select
+                  className={inputCls}
+                  value={h.province_class[office] ?? ""}
+                  disabled={disabled}
+                  onChange={(e) => setHousehold({ province_class: { ...h.province_class, [office]: e.target.value } })}
+                >
+                  <option value="">—</option>
+                  {h.classes.map((c, i) => (
+                    <option key={i} value={c.code}>
+                      {c.code} ×{c.multiplier}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+        </Field>
+
+        <Field label="A round missing its NR or DF">
+          <select
+            className={inputCls}
+            value={h.missing_output}
+            disabled={disabled}
+            onChange={(e) => setHousehold({ missing_output: e.target.value as "strict" | "reweight" })}
+          >
+            <option value="strict">Strict: the missing output scores 0 for its components</option>
+            <option value="reweight">Leave it out and spread its weight over the rest</option>
+          </select>
+        </Field>
+      </Section>
+
+      <Section
+        title="Who edits what"
+        lead="SuperAdmin can always edit everything. RSSO can turn switches off; only SuperAdmin can give RSSO a permission it doesn't have."
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left font-mono text-[10px] uppercase tracking-wider text-ink-400 border-b border-border">
+                <th className="py-2 pr-3 font-medium">Input</th>
+                <th className="py-2 px-3 font-medium text-center">PSO (own province)</th>
+                <th className="py-2 px-3 font-medium text-center">RSSO</th>
+                <th className="py-2 pl-3 font-medium text-center">SuperAdmin</th>
+              </tr>
+            </thead>
+            <tbody>
+              {PERMISSION_ROWS.map(({ key, label }) => {
+                const perm = settings.permissions[key];
+                const rssoNeedsSuper = !isSuperAdmin && !savedPerms[key]?.rsso;
+                return (
+                  <tr key={key} className="border-b border-border/50 last:border-0">
+                    <td className="py-2 pr-3 text-ink-700">{label}</td>
+                    <td className="py-2 px-3 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`PSO may edit: ${label}`}
+                        checked={perm.pso}
+                        disabled={disabled}
+                        onChange={(e) =>
+                          setSettings((s) => ({
+                            ...s,
+                            permissions: { ...s.permissions, [key]: { ...s.permissions[key], pso: e.target.checked } },
+                          }))
+                        }
+                      />
+                    </td>
+                    <td className="py-2 px-3 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`RSSO may edit: ${label}`}
+                        title={rssoNeedsSuper ? "Only SuperAdmin can give RSSO this permission" : undefined}
+                        checked={perm.rsso}
+                        disabled={disabled || (rssoNeedsSuper && !perm.rsso)}
+                        onChange={(e) =>
+                          setSettings((s) => ({
+                            ...s,
+                            permissions: { ...s.permissions, [key]: { ...s.permissions[key], rsso: e.target.checked } },
+                          }))
+                        }
+                      />
+                    </td>
+                    <td className="py-2 pl-3 text-center text-emerald-600">
+                      <Check size={14} className="inline" aria-label="Always" />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-[11px] text-ink-400">
+          Rows for inputs that don&apos;t exist yet (topics, error rates, extensions, workload) take effect when those
+          inputs arrive.
+        </p>
+      </Section>
+
+      {!locked && (
+        <div className="fixed bottom-4 right-4 z-40 flex items-center gap-3 rounded-xl border border-border bg-surface px-4 py-2.5 shadow-lg">
+          {status.error && (
+            <span className="flex items-center gap-1.5 text-xs text-red-600 max-w-xs">
+              <AlertCircle size={13} className="shrink-0" /> {status.error}
+            </span>
+          )}
+          {!status.error && !status.busy && (
+            dirty ? (
+              <span className="text-xs text-amber-700">Unsaved changes</span>
+            ) : status.saved ? (
+              <span className="flex items-center gap-1.5 text-xs text-emerald-700">
+                <Check size={13} /> Saved
+              </span>
+            ) : null
+          )}
+          <button
+            type="button"
+            onClick={save}
+            disabled={status.busy || (saved && !dirty)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-accent text-white text-sm font-medium hover:bg-accent-600 transition-colors cursor-pointer disabled:opacity-60"
+          >
+            <Save size={14} /> {status.busy ? "Saving…" : `Save ${info.year} settings`}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

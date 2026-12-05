@@ -1,6 +1,8 @@
 import os
 import uuid
-from typing import Optional, List
+from typing import Optional, List, Dict, Literal
+import copy
+import json
 from datetime import date, datetime, timedelta, timezone
 
 import secrets
@@ -296,6 +298,19 @@ def init_db():
                 CREATE TABLE IF NOT EXISTS revoked_tokens (
                     jti CHAR(32) NOT NULL PRIMARY KEY,
                     expires_at DATETIME NOT NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+            """))
+            # Rating settings per PAP year (JSON, see DEFAULT_RATING_SETTINGS), and the
+            # year lock: a locked year's activities, dates and scores can't be changed.
+            db.execute(text("""
+                CREATE TABLE IF NOT EXISTS rating_settings (
+                    year        INT       NOT NULL PRIMARY KEY,
+                    data        TEXT      NOT NULL,
+                    locked      BOOLEAN   NOT NULL DEFAULT FALSE,
+                    locked_by   CHAR(36)  NULL,
+                    locked_at   DATETIME  NULL,
+                    updated_by  CHAR(36)  NULL,
+                    updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
             """))
             # One row per PAP year whose ratings RSSO has released to PSO accounts.
@@ -906,6 +921,243 @@ class ActivityYearImport(BaseModel):
 class RatingReleaseUpdate(BaseModel):
     released: bool
 
+# ─────────────────────────────────────────────
+# Rating settings (per PAP year)
+# Defaults follow the 2026 PSA Awards manual, Household-based surveys. RSSO and
+# SuperAdmin change them on PAP Configuration → Rating Settings.
+# ─────────────────────────────────────────────
+DEFAULT_RATING_SETTINGS = {
+    "general": {
+        "day_count": "calendar",      # "calendar" | "working" (weekends and holidays skipped)
+        "holidays": [],               # [{"date": "YYYY-MM-DD", "name": "..."}]
+        "decimals": 2,
+        "cap_100": True,
+    },
+    "household": {
+        "weights": {"tnr": 10, "qlnr": 20, "tdf": 20, "qldf": 50},
+        # Points by days late: the first band whose max_days_late covers it; later than
+        # every band → later_points; nothing submitted → not_submitted_points.
+        "nr_timeliness": {
+            "bands": [
+                {"max_days_late": 0, "points": 5}, {"max_days_late": 1, "points": 4},
+                {"max_days_late": 2, "points": 3}, {"max_days_late": 3, "points": 2},
+            ],
+            "later_points": 1, "not_submitted_points": 0,
+        },
+        "df_timeliness": {
+            "bands": [
+                {"max_days_late": 0, "points": 5}, {"max_days_late": 1, "points": 4},
+                {"max_days_late": 2, "points": 3}, {"max_days_late": 3, "points": 2},
+                {"max_days_late": 5, "points": 1},
+            ],
+            "later_points": 0, "not_submitted_points": 0,
+        },
+        "nr_topics": [
+            "About training, enumeration, and supervision",
+            "Problems encountered, issues, and concerns",
+            "Recommendations and suggestions",
+        ],
+        # Points by how many topics are covered: index 0 = none, 1 = one, ...
+        "topic_points": [0, 1, 3, 5],
+        # Points by share of households with errors: first band whose max_pct covers it
+        # (upper limits inclusive); above every band → above_points.
+        "error_bands": [
+            {"max_pct": 0, "points": 5}, {"max_pct": 5, "points": 4}, {"max_pct": 10, "points": 3},
+            {"max_pct": 15, "points": 2}, {"max_pct": 20, "points": 1},
+        ],
+        "above_points": 0,
+        "error_entry": "percent",     # "percent" | "count" (households with errors)
+        "classes": [
+            {"code": "XL", "name": "Extra Large", "multiplier": 1.2},
+            {"code": "L", "name": "Large", "multiplier": 1.15},
+            {"code": "M", "name": "Medium", "multiplier": 1.1},
+            {"code": "S", "name": "Small", "multiplier": 1.05},
+            {"code": "XS", "name": "Extra Small", "multiplier": 1.0},
+        ],
+        "province_class": {
+            "Davao del Norte": "S", "Davao del Sur": "L", "Davao Oriental": "S",
+            "Davao de Oro": "S", "Davao Occidental": "S",
+        },
+        "missing_output": "strict",   # "strict": a missing NR or DF scores 0 | "reweight"
+    },
+    # Who may edit each input, besides SuperAdmin (who always may).
+    "permissions": {
+        "actual_dates": {"pso": True, "rsso": False},
+        "nr_topics": {"pso": False, "rsso": True},
+        "error_rate": {"pso": True, "rsso": True},
+        "extension": {"pso": False, "rsso": True},
+        "workload": {"pso": True, "rsso": True},
+    },
+}
+PERMISSION_LABELS = {
+    "actual_dates": "actual start/end dates",
+    "nr_topics": "narrative report topics",
+    "error_rate": "data file error rates",
+    "extension": "approved extension dates",
+    "workload": "workload and samples responded",
+}
+
+class TimelinessBand(BaseModel):
+    max_days_late: int = Field(ge=0, le=365)
+    points: float = Field(ge=0, le=5)
+
+class TimelinessScale(BaseModel):
+    bands: List[TimelinessBand] = Field(min_length=1, max_length=10)
+    later_points: float = Field(ge=0, le=5)
+    not_submitted_points: float = Field(ge=0, le=5)
+
+class ErrorBand(BaseModel):
+    max_pct: float = Field(ge=0, le=100)
+    points: float = Field(ge=0, le=5)
+
+class ProvinceClass(BaseModel):
+    code: str = Field(min_length=1, max_length=4)
+    name: str = Field(min_length=1, max_length=40)
+    multiplier: float = Field(ge=0.5, le=2)
+
+_Date = date  # the field below is named "date"; this keeps its type unambiguous
+
+class Holiday(BaseModel):
+    date: _Date
+    name: str = Field(default="", max_length=100)
+
+class GeneralSettings(BaseModel):
+    day_count: Literal["calendar", "working"]
+    holidays: List[Holiday] = Field(max_length=100)
+    decimals: int = Field(ge=0, le=4)
+    cap_100: bool
+
+class RatingWeights(BaseModel):
+    tnr: float = Field(ge=0, le=100)
+    qlnr: float = Field(ge=0, le=100)
+    tdf: float = Field(ge=0, le=100)
+    qldf: float = Field(ge=0, le=100)
+
+class HouseholdSettings(BaseModel):
+    weights: RatingWeights
+    nr_timeliness: TimelinessScale
+    df_timeliness: TimelinessScale
+    nr_topics: List[str] = Field(min_length=1, max_length=10)
+    topic_points: List[float]
+    error_bands: List[ErrorBand] = Field(min_length=1, max_length=10)
+    above_points: float = Field(ge=0, le=5)
+    error_entry: Literal["percent", "count"]
+    classes: List[ProvinceClass] = Field(min_length=1, max_length=10)
+    province_class: Dict[str, str]
+    missing_output: Literal["strict", "reweight"]
+
+class RolePermission(BaseModel):
+    pso: bool
+    rsso: bool
+
+class RatingSettingsBody(BaseModel):
+    general: GeneralSettings
+    household: HouseholdSettings
+    permissions: Dict[str, RolePermission]
+
+class YearLockUpdate(BaseModel):
+    locked: bool
+
+def _merge_settings(stored: dict) -> dict:
+    """Stored settings on top of the defaults, so keys added later get default values."""
+    merged = copy.deepcopy(DEFAULT_RATING_SETTINGS)
+    for section, values in (stored or {}).items():
+        if section in merged and isinstance(values, dict) and isinstance(merged[section], dict):
+            merged[section].update(values)
+    return merged
+
+def _check_rating_settings(body: RatingSettingsBody) -> dict:
+    """Checks what Pydantic can't (sums, order, references) and returns plain data."""
+    h = body.household
+    w = h.weights
+    if abs(w.tnr + w.qlnr + w.tdf + w.qldf - 100) > 0.001:
+        raise HTTPException(status_code=400, detail="The four component weights must add up to 100.")
+    for label, scale in (("Narrative report timeliness", h.nr_timeliness), ("Data files timeliness", h.df_timeliness)):
+        days = [b.max_days_late for b in scale.bands]
+        if days != sorted(set(days)):
+            raise HTTPException(status_code=400, detail=f"{label}: list the bands from fewest to most days late, each different.")
+    pcts = [b.max_pct for b in h.error_bands]
+    if pcts != sorted(set(pcts)):
+        raise HTTPException(status_code=400, detail="Error-rate bands: list them from lowest to highest, each different.")
+    topics = [t.strip() for t in h.nr_topics]
+    if any(not t for t in topics) or any(len(t) > 200 for t in topics):
+        raise HTTPException(status_code=400, detail="Each narrative report topic needs a name of up to 200 characters.")
+    if len(h.topic_points) != len(topics) + 1 or any(not (0 <= p <= 5) for p in h.topic_points):
+        raise HTTPException(status_code=400, detail="Give points from 0 to 5 for each number of topics covered, from none to all.")
+    codes = [c.code.strip().upper() for c in h.classes]
+    if len(codes) != len(set(codes)):
+        raise HTTPException(status_code=400, detail="Each province class needs a different code.")
+    if set(h.province_class) != set(PSO_OFFICES):
+        raise HTTPException(status_code=400, detail="Choose a class for each of the five provinces.")
+    if any(v.strip().upper() not in codes for v in h.province_class.values()):
+        raise HTTPException(status_code=400, detail="A province is set to a class that isn't in the list.")
+    if set(body.permissions) != set(DEFAULT_RATING_SETTINGS["permissions"]):
+        raise HTTPException(status_code=400, detail="The permissions list is incomplete.")
+    dates = [hd.date for hd in body.general.holidays]
+    if len(dates) != len(set(dates)):
+        raise HTTPException(status_code=400, detail="A holiday date is listed twice.")
+    data = json.loads(body.model_dump_json())
+    data["household"]["nr_topics"] = topics
+    data["household"]["classes"] = [{**c, "code": c["code"].strip().upper()} for c in data["household"]["classes"]]
+    data["household"]["province_class"] = {k: v.strip().upper() for k, v in data["household"]["province_class"].items()}
+    data["general"]["holidays"] = sorted(data["general"]["holidays"], key=lambda x: x["date"])
+    return data
+
+def _rating_settings(db, year: int) -> dict:
+    """The settings for a year: its own if saved, else a copy of the latest earlier
+    year's, else the defaults. Returns {settings, saved, locked, locked_at, locked_by_name}."""
+    row = db.execute(text("""
+        SELECT rs.*, p.name AS locked_by_name FROM rating_settings rs
+        LEFT JOIN personnel p ON p.id = rs.locked_by
+        WHERE rs.year = :y
+    """), {"y": year}).fetchone()
+    if row:
+        return {
+            "settings": _merge_settings(json.loads(row.data)), "saved": True,
+            "locked": bool(row.locked), "locked_at": row.locked_at, "locked_by_name": row.locked_by_name,
+        }
+    earlier = db.execute(
+        text("SELECT data FROM rating_settings WHERE year < :y ORDER BY year DESC LIMIT 1"), {"y": year}
+    ).fetchone()
+    return {
+        "settings": _merge_settings(json.loads(earlier.data) if earlier else {}), "saved": False,
+        "locked": False, "locked_at": None, "locked_by_name": None,
+    }
+
+def _year_locked(db, year) -> bool:
+    if year is None:
+        return False
+    row = db.execute(text("SELECT locked FROM rating_settings WHERE year = :y"), {"y": int(year)}).fetchone()
+    return bool(row and row.locked)
+
+def _refuse_if_locked(db, year):
+    if _year_locked(db, year):
+        raise HTTPException(
+            status_code=423,
+            detail=f"{year} is locked, so its activities, dates and scores can't change. RSSO or SuperAdmin can unlock it on PAP Monitoring.",
+        )
+
+def _pap_year(db, pap_id: str):
+    row = db.execute(text("SELECT year FROM paps WHERE id = :id"), {"id": pap_id}).fetchone()
+    return row.year if row else None
+
+def _activity_year(db, activity_id: str):
+    row = db.execute(text("""
+        SELECT p.year FROM pap_monitoring pm JOIN paps p ON p.id = pm.pap_id WHERE pm.id = :id
+    """), {"id": activity_id}).fetchone()
+    return row.year if row else None
+
+def _may_edit(user, settings: dict, key: str) -> bool:
+    """Whether this account may edit an input under the year's permissions grid."""
+    if user.portal_role == "SuperAdmin":
+        return True
+    perm = settings["permissions"].get(key, {})
+    if user.portal_role == "RSSO":
+        return bool(perm.get("rsso"))
+    if user.portal_role == "PSO":
+        return bool(perm.get("pso"))
+    return False
+
 # Field Awards categories. An activity rated for Field Awards belongs to exactly one.
 FA_CATEGORIES = ["Household", "Agri", "Establishment", "Censuses", "CBMS"]
 
@@ -1404,6 +1656,7 @@ def create_pap(body: PapCreate, request: Request, user=Depends(verify_session), 
         raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can create PAPs.")
     service = _clean_service(body.service)
     year = _clean_year(body.year)
+    _refuse_if_locked(db, year)
     pap_id = str(uuid.uuid4())
     try:
         db.execute(text("INSERT INTO paps (id, name, service, year) VALUES (:id, :name, :service, :year)"),
@@ -1425,6 +1678,7 @@ def create_pap(body: PapCreate, request: Request, user=Depends(verify_session), 
 def update_pap(id: str, body: PapUpdate, request: Request, user=Depends(verify_session), db: Session = Depends(get_db)):
     if user.portal_role not in ("SuperAdmin", "RSSO"):
         raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can edit PAPs.")
+    _refuse_if_locked(db, _pap_year(db, id))
     # Only change the service when the request includes it, so a rename alone keeps it.
     fields_set = getattr(body, "model_fields_set", None) or getattr(body, "__fields_set__", set())
     try:
@@ -1451,6 +1705,7 @@ def update_pap(id: str, body: PapUpdate, request: Request, user=Depends(verify_s
 def delete_pap(id: str, request: Request, user=Depends(verify_session), db: Session = Depends(get_db)):
     if user.portal_role not in ("SuperAdmin", "RSSO"):
         raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can delete PAPs.")
+    _refuse_if_locked(db, _pap_year(db, id))
     try:
         # pap_monitoring rows cascade-delete via FK
         db.execute(text("DELETE FROM pap_monitoring WHERE pap_id = :id"), {"id": id})
@@ -1490,6 +1745,7 @@ def get_monitoring(
 def add_activity(activity: ActivityCreate, request: Request, user=Depends(verify_session), db: Session = Depends(get_db)):
     if user.portal_role not in ("SuperAdmin", "RSSO"):
         raise HTTPException(status_code=403, detail="Only SuperAdmin or RSSO can add activities.")
+    _refuse_if_locked(db, _pap_year(db, activity.pap_id))
     try:
         new_id = _insert_activity(db, activity.pap_id, activity)
         db.commit()
@@ -1509,6 +1765,7 @@ def add_activities_bulk(body: ActivityBulkCreate, request: Request, user=Depends
         raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can import activities.")
     if not body.activities:
         raise HTTPException(status_code=400, detail="No activities provided.")
+    _refuse_if_locked(db, _pap_year(db, body.pap_id))
     created = []
     try:
         for act in body.activities:
@@ -1534,6 +1791,7 @@ def import_activities_for_year(body: ActivityYearImport, request: Request, user=
     if user.portal_role not in ("SuperAdmin", "RSSO"):
         raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can import activities.")
     year = _clean_year(body.year)
+    _refuse_if_locked(db, year)
     if not body.rows:
         raise HTTPException(status_code=400, detail="No activities provided.")
     paps = db.execute(text("SELECT id, name FROM paps WHERE year = :y"), {"y": year}).fetchall()
@@ -1564,6 +1822,7 @@ def patch_activity_template(id: str, body: ActivityPatch, request: Request, user
     """Update activity template fields (RSSO/SuperAdmin only)."""
     if user.portal_role not in ("SuperAdmin", "RSSO"):
         raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can edit activity templates.")
+    _refuse_if_locked(db, _activity_year(db, id))
     fields = {k: v for k, v in {
         "output_deliverable": body.output_deliverable,
         "start_date": body.start_date,
@@ -1643,6 +1902,7 @@ def reorder_activities(pap_id: str, body: ActivityOrder, request: Request, user=
 def delete_activity(id: str, request: Request, user=Depends(verify_session), db: Session = Depends(get_db)):
     if user.portal_role not in ("SuperAdmin", "RSSO"):
         raise HTTPException(status_code=403, detail="Only SuperAdmin or RSSO can delete activities.")
+    _refuse_if_locked(db, _activity_year(db, id))
     try:
         db.execute(text("DELETE FROM pap_monitoring WHERE id=:id"), {"id": id})
         db.commit()
@@ -1729,10 +1989,28 @@ def upsert_submission(
         raise HTTPException(status_code=403, detail="PSO can only submit for their own office.")
 
     # Verify activity exists
-    act = db.execute(text("SELECT id, response_rate_fillable FROM pap_monitoring WHERE id = :id"),
-                     {"id": activity_id}).fetchone()
+    act = db.execute(text("""
+        SELECT pm.id, pm.response_rate_fillable, p.year FROM pap_monitoring pm
+        JOIN paps p ON p.id = pm.pap_id WHERE pm.id = :id
+    """), {"id": activity_id}).fetchone()
     if not act:
         raise HTTPException(status_code=404, detail="Activity not found")
+    _refuse_if_locked(db, act.year)
+
+    # Actual dates follow the year's permissions grid. Only a change is checked, so a
+    # form that sends the dates back unchanged still saves its other fields.
+    if body.actual_start is not None or body.actual_submission is not None:
+        current = db.execute(text(
+            "SELECT actual_start, actual_submission FROM pap_submissions WHERE pap_monitoring_id = :aid AND office = :office"
+        ), {"aid": activity_id, "office": office}).fetchone()
+        def _norm(v):
+            return str(v)[:10] if v else ""
+        changed = (
+            (body.actual_start is not None and _norm(body.actual_start) != _norm(current.actual_start if current else None))
+            or (body.actual_submission is not None and _norm(body.actual_submission) != _norm(current.actual_submission if current else None))
+        )
+        if changed and not _may_edit(user, _rating_settings(db, act.year)["settings"], "actual_dates"):
+            raise HTTPException(status_code=403, detail="Your account can't change actual dates for this year. Ask a SuperAdmin.")
 
     # Build the field set based on role
     fields: dict = {}
@@ -1813,6 +2091,7 @@ def copy_paps_to_year(body: PapCopyYear, request: Request, user=Depends(verify_s
     to_year = _clean_year(body.to_year)
     if from_year == to_year:
         raise HTTPException(status_code=400, detail="Choose two different years.")
+    _refuse_if_locked(db, to_year)
     shift = to_year - from_year
 
     source = db.execute(text("SELECT * FROM paps WHERE year = :y ORDER BY name"), {"y": from_year}).fetchall()
@@ -2003,6 +2282,67 @@ def _mean(values):
 
 def _r2(value):
     return None if value is None else round(value + 1e-9, 2)
+
+@app.get("/api/rating-settings/{year}")
+def get_rating_settings(year: int, user=Depends(verify_session), db: Session = Depends(get_db)):
+    """A year's rating settings, permissions and lock (any signed-in account: pages
+    need the permissions and the lock to show the right controls)."""
+    year = _clean_year(year)
+    info = _rating_settings(db, year)
+    return {"year": year, **info}
+
+@app.put("/api/rating-settings/{year}")
+def save_rating_settings(year: int, body: RatingSettingsBody, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+    """Save a year's rating settings (SuperAdmin/RSSO). Refused while the year is
+    locked. Only SuperAdmin can give RSSO an editing permission it didn't have."""
+    year = _clean_year(year)
+    _refuse_if_locked(db, year)
+    data = _check_rating_settings(body)
+    current = _rating_settings(db, year)["settings"]
+    if user.portal_role != "SuperAdmin":
+        for key, perm in data["permissions"].items():
+            if perm["rsso"] and not current["permissions"].get(key, {}).get("rsso"):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Only SuperAdmin can let RSSO edit {PERMISSION_LABELS.get(key, key)}.",
+                )
+    try:
+        params = {"y": year, "d": json.dumps(data), "by": user.id}
+        if db.execute(text("SELECT 1 FROM rating_settings WHERE year = :y"), {"y": year}).fetchone():
+            db.execute(text("UPDATE rating_settings SET data = :d, updated_by = :by WHERE year = :y"), params)
+        else:
+            db.execute(text("INSERT INTO rating_settings (year, data, updated_by) VALUES (:y, :d, :by)"), params)
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise server_error("Error saving the rating settings", e)
+    audit(db, "rating_settings.saved", actor=user, target=str(year), request=request)
+    return {"year": year, **_rating_settings(db, year)}
+
+@app.put("/api/rating-settings/{year}/lock")
+def set_year_lock(year: int, body: YearLockUpdate, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+    """Lock or unlock a year (SuperAdmin/RSSO). Locked: its activities, dates and
+    scores can't be changed, nor its rating settings."""
+    year = _clean_year(year)
+    try:
+        exists = db.execute(text("SELECT 1 FROM rating_settings WHERE year = :y"), {"y": year}).fetchone()
+        if not exists:
+            # Keep the settings in force at the moment of locking with the lock.
+            db.execute(
+                text("INSERT INTO rating_settings (year, data, updated_by) VALUES (:y, :d, :by)"),
+                {"y": year, "d": json.dumps(_rating_settings(db, year)["settings"]), "by": user.id},
+            )
+        db.execute(text("""
+            UPDATE rating_settings
+            SET locked = :l, locked_by = :by, locked_at = CASE WHEN :l THEN UTC_TIMESTAMP() ELSE NULL END
+            WHERE year = :y
+        """), {"l": body.locked, "by": user.id if body.locked else None, "y": year})
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise server_error("Error saving the lock", e)
+    audit(db, "year.locked" if body.locked else "year.unlocked", actor=user, target=str(year), request=request)
+    return {"year": year, **_rating_settings(db, year)}
 
 def _ratings_released(db, year) -> bool:
     """Whether RSSO has released this PAP year's ratings to PSO accounts."""

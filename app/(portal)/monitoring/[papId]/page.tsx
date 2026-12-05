@@ -12,6 +12,7 @@ import {
 } from "@/lib/monitoring-actions";
 import { getStaffOptions } from "../../pap-config/actions";
 import { getReleasedYears } from "@/lib/rating-release";
+import { getRatingSettings } from "@/lib/rating-settings-actions";
 import PapDetailClient from "./pap-detail-client";
 
 export const dynamic = "force-dynamic";
@@ -35,6 +36,7 @@ export default async function PapDetailPage({ params }: Props) {
   ]);
 
   if (!pap) notFound();
+  const ratingSettings = await getRatingSettings(pap.year);
 
   // Only offer PAPs from the same year when switching between PAPs.
   const sameYearPaps = allPaps.filter((p) => p.year === pap.year);
@@ -62,6 +64,8 @@ export default async function PapDetailPage({ params }: Props) {
         initialFocal={focal}
         staff={staff}
         ratingsReleased={releasedYears.includes(pap.year)}
+        locked={!!ratingSettings?.locked}
+        ratingSettings={ratingSettings?.settings ?? null}
       />
     </div>
   );

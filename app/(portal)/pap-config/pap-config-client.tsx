@@ -149,6 +149,8 @@ interface Props {
   userRole: PortalRole | null;
   initialFocal: FocalAssignment[];
   staff: StaffOption[];
+  /** The year is locked: the API refuses changes to its PAPs and activities. */
+  locked: boolean;
 }
 
 const MONTHS = [
@@ -1537,7 +1539,7 @@ type PapDialog =
   | { kind: "import"; pap: PapWithDetails }
   | { kind: "importYear" }
   | { kind: "copy"; fromYear: number; toYear: number; sourcePaps: Pap[]; targetPaps: Pap[] };
-export default function PapConfigClient({ year, initialPaps, userRole, initialFocal, staff }: Props) {
+export default function PapConfigClient({ year, initialPaps, userRole, initialFocal, staff, locked }: Props) {
   const [copying, setCopying] = useState(false);
 
   // Load both years' PAPs, then open the dialog to pick which ones to copy.
@@ -1682,6 +1684,16 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
         <div className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 text-xs p-3 rounded-lg">
           <AlertCircle size={14} className="shrink-0 mt-0.5" />
           <span>{pageError}</span>
+        </div>
+      )}
+
+      {locked && (
+        <div role="status" className="flex items-start gap-2 bg-amber-50 border border-amber-200 text-amber-800 text-xs p-3 rounded-lg">
+          <AlertCircle size={14} className="shrink-0 mt-0.5" />
+          <span>
+            {year} is locked, so its PAPs and activities can&apos;t be added, changed or deleted. Focal persons and the
+            order of activities can still change. RSSO or SuperAdmin can unlock it on PAP Monitoring.
+          </span>
         </div>
       )}
 

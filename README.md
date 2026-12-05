@@ -95,6 +95,26 @@ years were added were given the year they were created.
 New staff can sign in with Google if their directory email is a Google
 account. Password sign-in only works for accounts that have a password set.
 
+### Rating Settings and the year lock
+
+**PAP Configuration → Rating Settings** holds, per year, how ratings are counted:
+calendar or working days (with the year's holidays, used for every deadline that
+counts working days), decimal places, the 100% cap, and for Field Awards
+Household the component weights, the NR and DF timeliness scales, the NR topics
+and their points, the error-rate bands, the province classes (XL to XS) and the
+rule for a round missing its NR or DF. Defaults follow the 2026 PSA Awards
+manual. A year without saved settings uses a copy of the latest earlier year's.
+
+The same page has the **permissions grid**: who besides SuperAdmin may edit each
+input (actual dates, NR topics, error rates, extensions, workload). RSSO can
+turn switches off; only SuperAdmin can give RSSO a permission it doesn't have.
+By default only PSO accounts and SuperAdmin change actual dates.
+
+**Lock (year)** on PAP Monitoring, next to the year dropdown: RSSO or SuperAdmin
+locks a year once its ratings are final. While locked, the API refuses changes to
+that year's PAPs, activities, submissions and rating settings. Focal persons and
+the order of activities can still change. Either role can unlock it.
+
 ### Ratings
 
 The old ratings (Quantity entered by RSSO, Quality from the response rate,

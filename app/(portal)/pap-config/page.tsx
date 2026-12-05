@@ -5,7 +5,10 @@ import type { PortalRole } from "@/lib/types";
 import { pickYear } from "@/lib/types";
 import YearSelect from "@/components/year-select";
 import PapConfigClient from "./pap-config-client";
+import Link from "next/link";
+import { SlidersHorizontal } from "lucide-react";
 import { getPapConfigOverview, getFocalAssignments, getStaffOptions } from "./actions";
+import { getRatingSettings } from "@/lib/rating-settings-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -34,17 +37,26 @@ export default async function PapConfigPage({ searchParams }: Props) {
   const yearInfo = overview;
   const year = pickYear(yearParam, overview.year);
   const paps = overview.paps;
+  const locked = !!(await getRatingSettings(year))?.locked;
 
   return (
     <div>
       <PageHeader
         title={`${year} PAP Configuration`}
         actions={
-          <YearSelect
-            years={[...yearInfo.years, yearInfo.current_year, yearInfo.current_year + 1]}
-            value={year}
-            basePath="/pap-config"
-          />
+          <>
+            <Link
+              href={`/pap-config/rating-settings?year=${year}`}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md border border-border bg-surface text-xs font-mono text-ink hover:border-accent/50 hover:text-accent transition-colors"
+            >
+              <SlidersHorizontal size={14} /> Rating Settings
+            </Link>
+            <YearSelect
+              years={[...yearInfo.years, yearInfo.current_year, yearInfo.current_year + 1]}
+              value={year}
+              basePath="/pap-config"
+            />
+          </>
         }
       />
 
@@ -55,6 +67,7 @@ export default async function PapConfigPage({ searchParams }: Props) {
         userRole={userRole}
         initialFocal={focalAssignments}
         staff={staff}
+        locked={locked}
       />
     </div>
   );

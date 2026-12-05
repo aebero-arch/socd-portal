@@ -1,6 +1,8 @@
 import { getPapsOverview, getAllFocalAssignments, getMyProfile } from "@/lib/monitoring-actions";
 import { getReleasedYears } from "@/lib/rating-release";
 import ReleaseSwitch from "../ratings/release-switch";
+import LockSwitch from "./lock-switch";
+import { getRatingSettings } from "@/lib/rating-settings-actions";
 import PageHeader from "@/components/page-header";
 import { pickYear } from "@/lib/types";
 import YearSelect from "@/components/year-select";
@@ -31,6 +33,7 @@ export default async function MonitoringPage({ searchParams }: Props) {
   const yearInfo = overview;
   const year = pickYear(yearParam, overview.year);
   const paps = overview.paps;
+  const locked = canRelease ? !!(await getRatingSettings(year))?.locked : false;
 
   return (
     <div>
@@ -39,6 +42,7 @@ export default async function MonitoringPage({ searchParams }: Props) {
         actions={
           <div className="flex flex-wrap items-center justify-end gap-3">
             {canRelease && <ReleaseSwitch year={year} released={releasedYears.includes(year)} />}
+            {canRelease && <LockSwitch year={year} locked={locked} />}
             <YearSelect
               years={[...yearInfo.years, yearInfo.current_year]}
               value={year}
