@@ -371,7 +371,9 @@ export default function ProvinceTab({
   const [isPending,       startTransition]     = useTransition();
 
   const isRSSO = userRole === "RSSO" || userRole === "SuperAdmin";
-  const [showIpcr, setShowIpcr] = useState(false);
+  // IPCR column switch: RSSO/SuperAdmin only, so PSO accounts never see the IPCR column.
+  const [ipcrSwitch, setShowIpcr] = useState(false);
+  const showIpcr = isRSSO && ipcrSwitch;
   const today = todayInManila();
 
   const subMap = new Map<string, PapSubmission>();
@@ -464,7 +466,7 @@ export default function ProvinceTab({
           <RefreshCw size={12} className={isPending ? "animate-spin" : ""} />
           Refresh
         </button>
-        {showRatings && (
+        {showRatings && isRSSO && (
           <button
             type="button"
             role="switch"
