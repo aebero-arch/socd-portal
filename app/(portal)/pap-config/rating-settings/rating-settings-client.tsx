@@ -636,10 +636,6 @@ export default function RatingSettingsClient({
             </tbody>
           </table>
         </div>
-        <p className="text-[11px] text-ink-400">
-          Rows for inputs that don&apos;t exist yet (topics, error rates, extensions, workload) take effect when those
-          inputs arrive.
-        </p>
       </Section>
 
       {!locked && (

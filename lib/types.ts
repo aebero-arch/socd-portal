@@ -230,8 +230,26 @@ export type PapSubmission = {
   pso_remarks: string | null;
   response_rate: number | null;
   rsso_remarks: string | null;
+  /** Field Awards NR: JSON list of the positions of topics covered (see parseTopics). */
+  nr_topics?: string | null;
+  /** Field Awards DF: % of samples with errors, or the number with errors. */
+  df_error_pct?: number | string | null;
+  df_error_count?: number | null;
+  /** Approved extension: lateness counts from this date instead of the due end date. */
+  extension_date?: string | null;
   created_at: string;
 };
+
+/** Topic positions covered, from a submission's nr_topics; null if never entered. */
+export function parseTopics(value: string | null | undefined): number[] | null {
+  if (value == null) return null;
+  try {
+    const list = JSON.parse(value);
+    return Array.isArray(list) ? list.filter((n) => Number.isInteger(n)) : null;
+  } catch {
+    return null;
+  }
+}
 
 // ── Focal persons ─────────────────────────────────────────────────────────────
 /** `office` of a PAP's regional focal person and alternate (chosen from RSSO staff). */

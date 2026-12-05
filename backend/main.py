@@ -382,6 +382,14 @@ def init_db():
                 ("paps", "workload_enabled", "ALTER TABLE paps ADD COLUMN workload_enabled BOOLEAN NOT NULL DEFAULT FALSE"),
                 ("paps", "workload_uniform", "ALTER TABLE paps ADD COLUMN workload_uniform BOOLEAN NOT NULL DEFAULT TRUE"),
                 ("paps", "sample_label",     "ALTER TABLE paps ADD COLUMN sample_label VARCHAR(40) NULL"),
+                # Field Awards score inputs per province (step 7):
+                # NR topics covered, as a JSON list of topic positions in Rating Settings.
+                ("pap_submissions", "nr_topics",      "ALTER TABLE pap_submissions ADD COLUMN nr_topics VARCHAR(100) NULL"),
+                # DF quality: % of samples with errors, or the number with errors (per Rating Settings).
+                ("pap_submissions", "df_error_pct",   "ALTER TABLE pap_submissions ADD COLUMN df_error_pct DECIMAL(6,2) NULL"),
+                ("pap_submissions", "df_error_count", "ALTER TABLE pap_submissions ADD COLUMN df_error_count INT NULL"),
+                # Approved extension: lateness is counted from this date instead of the due end date.
+                ("pap_submissions", "extension_date", "ALTER TABLE pap_submissions ADD COLUMN extension_date DATE NULL"),
             ]
             for table, column, ddl in migrations:
                 exists = db.execute(text("""
@@ -893,6 +901,11 @@ class SubmissionUpsert(BaseModel):
     pso_remarks: Optional[str] = Field(default=None, max_length=2000)
     response_rate: Optional[float] = Field(default=None, ge=0, le=100)
     rsso_remarks: Optional[str] = Field(default=None, max_length=2000)
+    # Field Awards score inputs. Sent as null (not left out) to clear them.
+    nr_topics: Optional[List[int]] = Field(default=None, max_length=20)      # positions of topics covered
+    df_error_pct: Optional[float] = Field(default=None, ge=0, le=100)
+    df_error_count: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+    extension_date: Optional[str] = Field(default=None, max_length=10)      # YYYY-MM-DD, or "" to clear
 
 class FocalAssignment(BaseModel):
     focal_id: Optional[str] = None
@@ -2182,26 +2195,75 @@ def upsert_submission(
 
     # Verify activity exists
     act = db.execute(text("""
-        SELECT pm.id, pm.response_rate_fillable, p.year FROM pap_monitoring pm
-        JOIN paps p ON p.id = pm.pap_id WHERE pm.id = :id
+        SELECT pm.id, pm.response_rate_fillable, pm.rate_field_awards, pm.fa_category, pm.fa_output,
+               pm.deadline, p.year
+        FROM pap_monitoring pm JOIN paps p ON p.id = pm.pap_id WHERE pm.id = :id
     """), {"id": activity_id}).fetchone()
     if not act:
         raise HTTPException(status_code=404, detail="Activity not found")
     _refuse_if_locked(db, act.year)
+    settings = _rating_settings(db, act.year)["settings"]
+    current = db.execute(text(
+        "SELECT actual_start, actual_submission, nr_topics, df_error_pct, df_error_count, extension_date "
+        "FROM pap_submissions WHERE pap_monitoring_id = :aid AND office = :office"
+    ), {"aid": activity_id, "office": office}).fetchone()
+    sent = body.model_fields_set
+
+    # Field Awards score inputs: checked against the deliverable's tag, then against the
+    # permissions grid. Only a change is checked against the grid, so a form that sends a
+    # value back unchanged still saves its other fields.
+    score_fields: dict = {}
+    household = bool(act.rate_field_awards) and act.fa_category == "Household"
+    if "nr_topics" in sent:
+        if not (household and act.fa_output == "NR") and body.nr_topics:
+            raise HTTPException(status_code=400, detail="Topics covered are only for a Household Narrative Report.")
+        topics = None
+        if body.nr_topics is not None:
+            count = len(settings["household"]["nr_topics"])
+            if any(i < 0 or i >= count for i in body.nr_topics):
+                raise HTTPException(status_code=400, detail="Unknown topic. Reload the page and try again.")
+            topics = json.dumps(sorted(set(body.nr_topics)))
+        if topics != (current.nr_topics if current else None):
+            if not _may_edit(user, settings, "nr_topics"):
+                raise HTTPException(status_code=403, detail="Your account can't change the topics covered for this year.")
+            score_fields["nr_topics"] = topics
+    for key in ("df_error_pct", "df_error_count"):
+        if key in sent:
+            value = getattr(body, key)
+            if value is not None and not (household and act.fa_output == "DF"):
+                raise HTTPException(status_code=400, detail="Error rates are only for Household Data Files.")
+            old = getattr(current, key) if current else None
+            if (None if value is None else float(value)) != (None if old is None else float(old)):
+                if not _may_edit(user, settings, "error_rate"):
+                    raise HTTPException(status_code=403, detail="Your account can't change error rates for this year.")
+                score_fields[key] = value
+    if "extension_date" in sent:
+        ext = body.extension_date or None
+        if ext:
+            if not act.rate_field_awards:
+                raise HTTPException(status_code=400, detail="Extensions are only for deliverables rated for Field Awards.")
+            try:
+                ext_d = date.fromisoformat(ext)
+            except ValueError:
+                raise HTTPException(status_code=400, detail="The extension must be a valid date.")
+            if act.deadline and ext_d <= _to_date(act.deadline):
+                raise HTTPException(status_code=400, detail="An extension must be later than the due end date.")
+        old = str(current.extension_date)[:10] if current and current.extension_date else None
+        if ext != old:
+            if not _may_edit(user, settings, "extension"):
+                raise HTTPException(status_code=403, detail="Your account can't approve extensions for this year.")
+            score_fields["extension_date"] = ext
 
     # Actual dates follow the year's permissions grid. Only a change is checked, so a
     # form that sends the dates back unchanged still saves its other fields.
     if body.actual_start is not None or body.actual_submission is not None:
-        current = db.execute(text(
-            "SELECT actual_start, actual_submission FROM pap_submissions WHERE pap_monitoring_id = :aid AND office = :office"
-        ), {"aid": activity_id, "office": office}).fetchone()
         def _norm(v):
             return str(v)[:10] if v else ""
         changed = (
             (body.actual_start is not None and _norm(body.actual_start) != _norm(current.actual_start if current else None))
             or (body.actual_submission is not None and _norm(body.actual_submission) != _norm(current.actual_submission if current else None))
         )
-        if changed and not _may_edit(user, _rating_settings(db, act.year)["settings"], "actual_dates"):
+        if changed and not _may_edit(user, settings, "actual_dates"):
             raise HTTPException(status_code=403, detail="Your account can't change actual dates for this year. Ask a SuperAdmin.")
 
     # Build the field set based on role
@@ -2220,6 +2282,7 @@ def upsert_submission(
     if is_rsso:
         if body.rsso_remarks is not None:
             fields["rsso_remarks"] = body.rsso_remarks or None
+    fields.update(score_fields)
 
     try:
         existing = db.execute(

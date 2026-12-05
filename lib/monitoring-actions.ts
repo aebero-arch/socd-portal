@@ -237,6 +237,12 @@ export async function upsertSubmission(
     pso_remarks?: string | null;
     response_rate?: number | null;
     rsso_remarks?: string | null;
+    /** Field Awards score inputs; null clears them. */
+    nr_topics?: number[] | null;
+    df_error_pct?: number | null;
+    df_error_count?: number | null;
+    /** "" clears it. */
+    extension_date?: string | null;
   }
 ): Promise<{ success: boolean; error?: string }> {
   try {

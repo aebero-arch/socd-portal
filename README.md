@@ -110,6 +110,17 @@ Survey domain (the regional side of the PSA matrix) is set aside for now; the AP
 still stores it. The import template's FA Output, Round Weight and Monitoring Only
 columns set the same things. Copying a year copies the rounds too.
 
+### Field Awards score inputs
+
+In a province's edit form, a deliverable rated for Field Awards has a **Field
+Awards** box: **topics covered** (checkboxes, from Rating Settings) for a
+Household Narrative Report, the **error rate** (or the number of samples with
+errors, if Rating Settings says so) for Household Data Files, and an **approved
+extension** date, from which days late are counted instead of the due end date.
+Each follows its row of the permissions grid (by default RSSO checks topics and
+approves extensions; PSO and RSSO enter error rates). The table shows them as
+small labels (Topics 2/3, Errors 4.5%, Extended to ...).
+
 ### Workload
 
 Rating Settings → **Workload** turns workload on per PAP, sets whether it is the

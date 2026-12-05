@@ -103,6 +103,15 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
   domain is not shown or used for now (regional ratings are out of scope). Rows whose period lost its tags stay but are ignored. Saving is locked
   with the year.
 
+### Score inputs
+`backend/main.py` → `pap_submissions.nr_topics` (JSON list of topic positions), `df_error_pct`, `df_error_count`, `extension_date`; checked in `upsert_submission`
+
+- Sent as null to clear; only a change is checked against the grid
+  (`nr_topics`, `error_rate`, `extension`).
+- Topics only on Household NR, errors only on Household DF, extensions on any Field
+  Awards deliverable and later than its due end date.
+- nr_topics null = not checked yet; [] = checked, none covered.
+
 ### Workload
 `backend/main.py` → `paps.workload_enabled / workload_uniform / sample_label`, `pap_workload` (pap_id, office, period, workload, responded), `_pap_periods`, GET/PUT `/api/workload-settings/{year}`, GET `/api/paps/{pap_id}/workload`, PUT `/api/paps/{pap_id}/workload/{office}`
 

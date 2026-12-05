@@ -7,7 +7,7 @@ import {
   RefreshCw, Edit2, CalendarDays, Calculator, Construction, Lock,
 } from "lucide-react";
 import type { Pap, PapActivity, PapSubmission, PapWorkload, PortalRole, RatingSettings } from "@/lib/types";
-import { fmtDateRange, mayEdit, periodOf } from "@/lib/types";
+import { fmtDateRange, mayEdit, parseTopics, periodOf, workloadFor } from "@/lib/types";
 import { upsertSubmission, getActivities, getSubmissions } from "@/lib/monitoring-actions";
 import ResponseRateCalculator from "./response-rate-calculator";
 import WorkloadPanel, { workloadRate } from "./workload-panel";
@@ -189,11 +189,16 @@ interface EditModalProps {
   /** The PAP tracks workload: the response rate comes from the workload section. */
   workloadOn: boolean;
   workloadRate: number | null;
+  /** Samples responded for this period (workload section), for error counts. */
+  responded: number | null;
+  sampleLabel: string;
+  /** The year's rating settings (topics, how errors are entered) and permissions. */
+  settings: RatingSettings | null;
   onClose: () => void;
   onSave: (patch: Parameters<typeof upsertSubmission>[2]) => Promise<void>;
 }
 
-function SubmissionEditModal({ activity, submission, office, userRole, canEditActualDates, workloadOn, workloadRate: rateFromWorkload, onClose, onSave }: EditModalProps) {
+function SubmissionEditModal({ activity, submission, office, userRole, canEditActualDates, workloadOn, workloadRate: rateFromWorkload, responded, sampleLabel, settings, onClose, onSave }: EditModalProps) {
   const isRSSO = userRole === "RSSO" || userRole === "SuperAdmin";
   const isPSO  = userRole === "PSO";
 
@@ -206,6 +211,26 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
   );
   const { busy: saving, error, run, fail } = useSaveStatus();
   const [showCalculator, setShowCalculator] = useState(false);
+
+  // Field Awards score inputs (Household NR / DF, and extensions for any Field Awards deliverable).
+  const household = activity.rate_field_awards && activity.fa_category === "Household";
+  const isNR = household && activity.fa_output === "NR";
+  const isDF = household && activity.fa_output === "DF";
+  const topicNames = settings?.household.nr_topics ?? [];
+  const errorByCount = settings?.household.error_entry === "count";
+  const canTopics = mayEdit(userRole, settings, "nr_topics");
+  const canErrors = mayEdit(userRole, settings, "error_rate");
+  const canExtension = mayEdit(userRole, settings, "extension");
+  const initialTopics = parseTopics(submission?.nr_topics);
+  const [topics, setTopics] = useState<number[] | null>(initialTopics);
+  const initialPct = submission?.df_error_pct != null ? String(Number(submission.df_error_pct)) : "";
+  const initialCount = submission?.df_error_count != null ? String(submission.df_error_count) : "";
+  const [errorPct, setErrorPct] = useState(initialPct);
+  const [errorCount, setErrorCount] = useState(initialCount);
+  const initialExt = submission?.extension_date ? String(submission.extension_date).slice(0, 10) : "";
+  const [extension, setExtension] = useState(initialExt);
+  const countPct =
+    errorCount.trim() !== "" && responded ? Math.round((Number(errorCount) / responded) * 1000) / 10 : null;
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -227,6 +252,30 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
     }
     if (isRSSO) {
       patch.rsso_remarks    = rssoRemarks || null;
+    }
+    // Score inputs go only when changed, so an account without that permission can
+    // still save its other fields.
+    if (isNR && JSON.stringify(topics) !== JSON.stringify(initialTopics)) {
+      patch.nr_topics = topics;
+    }
+    if (isDF && !errorByCount && errorPct.trim() !== initialPct) {
+      const v = errorPct.trim() === "" ? null : Number(errorPct);
+      if (v != null && (Number.isNaN(v) || v < 0 || v > 100)) return fail("The error rate must be from 0 to 100%.");
+      patch.df_error_pct = v;
+    }
+    if (isDF && errorByCount && errorCount.trim() !== initialCount) {
+      const v = errorCount.trim() === "" ? null : Number(errorCount);
+      if (v != null && (!Number.isInteger(v) || v < 0)) return fail(`Enter the number of ${sampleLabel} with errors as a whole number.`);
+      if (v != null && responded != null && v > responded) {
+        return fail(`${sampleLabel} with errors (${v}) can't be more than ${sampleLabel} responded (${responded}).`);
+      }
+      patch.df_error_count = v;
+    }
+    if (activity.rate_field_awards && extension !== initialExt) {
+      if (extension && activity.deadline && extension <= activity.deadline.slice(0, 10)) {
+        return fail("An extension must be later than the due end date.");
+      }
+      patch.extension_date = extension;
     }
     const ok = await run(async () => {
       await onSave(patch);
@@ -337,6 +386,103 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
           </div>
         )}
 
+        {/* Field Awards score inputs */}
+        {activity.rate_field_awards && (
+          <div className="rounded-md border border-purple-200/70 bg-purple-50/30 px-3 py-3 space-y-3">
+            <p className="text-[10px] font-mono uppercase tracking-wider text-purple-700">Field Awards</p>
+
+            {isNR && (
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className={labelCls}>Topics covered in the narrative report</label>
+                  {topics !== null && canTopics && (
+                    <button type="button" onClick={() => setTopics(null)} className="text-[10px] text-ink-400 hover:text-accent cursor-pointer">
+                      Not checked yet
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  {topicNames.map((name, i) => (
+                    <label key={i} className="flex items-start gap-2 text-sm text-ink cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={!!topics?.includes(i)}
+                        disabled={!canTopics}
+                        onChange={(e) => {
+                          const cur = topics ?? [];
+                          setTopics(e.target.checked ? [...cur, i].sort((a, b) => a - b) : cur.filter((x) => x !== i));
+                        }}
+                      />
+                      {name}
+                    </label>
+                  ))}
+                </div>
+                <p className="mt-1 text-[11px] text-ink-400">
+                  {topics === null
+                    ? "Not checked yet."
+                    : `${topics.length} of ${topicNames.length} covered.`}
+                  {!canTopics && " Your account can't change this."}
+                </p>
+              </div>
+            )}
+
+            {isDF && (
+              <div>
+                <label className={labelCls}>
+                  {errorByCount ? `${sampleLabel} with errors` : `${sampleLabel} with errors (%)`}
+                </label>
+                {errorByCount ? (
+                  <>
+                    <input
+                      type="number" min="0" step="1"
+                      value={errorCount}
+                      disabled={!canErrors}
+                      onChange={(e) => setErrorCount(e.target.value)}
+                      placeholder="e.g. 12"
+                      className={inputCls}
+                    />
+                    <p className="mt-1 text-[11px] text-ink-400">
+                      {responded
+                        ? `Out of ${responded} ${sampleLabel} responded${countPct != null ? ` → ${countPct}% with errors` : ""}.`
+                        : `Enter ${sampleLabel} responded in the Workload section to work out the rate.`}
+                      {!canErrors && " Your account can't change this."}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <input
+                      type="number" min="0" max="100" step="0.01"
+                      value={errorPct}
+                      disabled={!canErrors}
+                      onChange={(e) => setErrorPct(e.target.value)}
+                      placeholder="e.g. 4.5"
+                      className={inputCls}
+                    />
+                    {!canErrors && <p className="mt-1 text-[11px] text-ink-400">Your account can&apos;t change this.</p>}
+                  </>
+                )}
+              </div>
+            )}
+
+            <div>
+              <label className={labelCls}>Approved extension (new due date)</label>
+              <input
+                type="date"
+                value={extension}
+                min={activity.deadline ? activity.deadline.slice(0, 10) : undefined}
+                disabled={!canExtension}
+                onChange={(e) => setExtension(e.target.value)}
+                className={inputCls}
+              />
+              <p className="mt-1 text-[11px] text-ink-400">
+                Days late are counted from this date instead of the due end date.
+                {!canExtension && " Your account can't change this."}
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* RSSO Remarks — RSSO/SuperAdmin only */}
         {isRSSO && (
           <div>
@@ -364,6 +510,22 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
       )}
     </>
   );
+}
+
+/** Small labels for a Household deliverable's entered scores: topics covered, errors. */
+function ScoreChips({ act, sub, settings }: { act: PapActivity; sub?: PapSubmission; settings: RatingSettings | null }) {
+  if (!act.rate_field_awards || act.fa_category !== "Household" || !sub) return null;
+  const chip = "text-[9px] px-1.5 py-0.5 rounded border font-mono whitespace-nowrap bg-surface text-ink-700 border-border";
+  if (act.fa_output === "NR") {
+    const topics = parseTopics(sub.nr_topics);
+    if (topics === null) return null;
+    return <span className={chip}>Topics {topics.length}/{settings?.household.nr_topics.length ?? "?"}</span>;
+  }
+  if (act.fa_output === "DF") {
+    if (sub.df_error_pct != null) return <span className={chip}>Errors {Number(sub.df_error_pct)}%</span>;
+    if (sub.df_error_count != null) return <span className={chip}>Errors {sub.df_error_count}</span>;
+  }
+  return null;
 }
 
 // ── Main Province Tab Component ─────────────────────────────────────────────
@@ -627,12 +789,18 @@ export default function ProvinceTab({
                             <span className="text-xs text-ink leading-snug line-clamp-3 font-body">{act.output_deliverable}</span>
                             <span className="mt-1 flex flex-wrap gap-1">
                               <RatingTypeBadges value={act} showUnset={isRSSO} />
+                              <ScoreChips act={act} sub={sub} settings={ratingSettings} />
                             </span>
                           </td>
 
                           {/* Deadline */}
                           <td className="px-3 py-3 whitespace-nowrap">
                             <span className="text-xs font-mono text-ink-400">{fmtDateRange(act.start_date, act.deadline)}</span>
+                            {sub?.extension_date && (
+                              <span className="block mt-0.5 text-[10px] font-mono text-purple-700" title="Approved extension">
+                                Extended to {fmtDateRange(null, String(sub.extension_date).slice(0, 10))}
+                              </span>
+                            )}
                           </td>
 
                           {/* Actual Submission */}
@@ -733,6 +901,9 @@ export default function ProvinceTab({
           canEditActualDates={mayEdit(userRole, ratingSettings, "actual_dates")}
           workloadOn={workloadOn}
           workloadRate={workloadRate(workload, office, periodOf(editingAct))}
+          responded={workloadFor(workload, office, periodOf(editingAct)).responded}
+          sampleLabel={workload?.settings.sample_label ?? "samples"}
+          settings={ratingSettings}
           onClose={() => setEditingAct(null)}
           onSave={(patch) => handleSave(editingAct.id, patch)}
         />
