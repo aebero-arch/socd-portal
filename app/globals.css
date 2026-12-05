@@ -32,9 +32,16 @@
   --color-warm: var(--warm);
   --color-warm-50: var(--warm-50);
   --color-border: var(--border);
-  --font-display: var(--font-space-grotesk);
+  /* Headings, body and the small labels all use Public Sans (see app/layout.tsx).
+     "font-mono" keeps its name in the markup but is no longer a code font: it is
+     Public Sans with figures of equal width, so dates and numbers line up. */
+  --font-display: var(--font-public-sans);
   --font-body: var(--font-public-sans);
-  --font-mono: var(--font-plex-mono);
+  --font-mono: var(--font-public-sans);
+}
+
+.font-mono {
+  font-variant-numeric: tabular-nums;
 }
 
 body {

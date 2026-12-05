@@ -94,9 +94,8 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
 ### NR/DF tags and rounds
 `backend/main.py` → `pap_monitoring.fa_output` ("NR"/"DF"), `pap_monitoring.monitoring_only`, `pap_rounds` (pap_id, period, weight, domain), `_clean_rating_type`, `_period_of`, `_check_one_output`, `_import_rounds`, `_year_rounds`, GET/PUT `/api/rating-rounds/{year}`
 
-- Rating type: monitoring only XOR (IPCR and/or Field Awards). Household needs an
-  output when the rating type is sent; copied rows (copy-year) and date-only edits
-  don't force it.
+- Rating type: monitoring only XOR (IPCR and/or Field Awards). A Household
+  deliverable's NR/DF tag is optional; untagged ones belong to no round.
 - Period = month (monthly), quarter (quarterly) or "one-time". One NR and one DF
   per PAP + period (409).
 - Rounds are derived from tagged activities; `pap_rounds` only stores weight and

@@ -99,9 +99,9 @@ account. Password sign-in only works for accounts that have a password set.
 
 On every activity form, **Rated for** offers IPCR, Field Awards (one category) or
 **Monitoring only** (tracked, never rated: its rating cells stay blank, with no
-"Rating not set" warning). A Field Awards **Household** deliverable must also say
-whether it is the round's **Narrative Report** or **Data Files**; each PAP has at
-most one of each per month or quarter (the API refuses a second one).
+"Rating not set" warning). A Field Awards **Household** deliverable can also be tagged
+as its round's **Narrative Report** or **Data Files**, or left untagged; each PAP
+has at most one of each per month or quarter (the API refuses a second one).
 
 A **round** is a PAP + period with a tagged NR and/or DF. Rating Settings lists the
 year's rounds with their **weight** and **survey domain** (Provincial / Regional /

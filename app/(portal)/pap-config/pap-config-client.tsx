@@ -109,9 +109,9 @@ export function downloadActivityTemplate(options?: { year: number; papNames: str
     ],
     [
       "FA Output",
-      "If the category is Household",
-      "Narrative Report or Data Files (NR or DF also work)",
-      "Which output of the round this is. Each PAP has at most one of each per month or quarter.",
+      "No",
+      "Narrative Report or Data Files (NR or DF also work); blank for no tag",
+      "Household only: which output of the round this is. Each PAP has at most one of each per month or quarter.",
     ],
     [
       "Round Weight",
@@ -1321,9 +1321,7 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
   if (rateFieldAwards && !category) {
     errs.push(rawCategory ? `Unknown Field Awards category "${rawCategory}"` : "Missing Field Awards category");
   }
-  if (category === "Household" && !faOutput) {
-    errs.push(rawOutputTag ? `Unknown FA Output "${rawOutputTag}"` : "Missing FA Output (Narrative Report or Data Files)");
-  }
+  if (category === "Household" && rawOutputTag && !faOutput) errs.push(`Unknown FA Output "${rawOutputTag}"`);
   if (rawOutputTag && category !== "Household") errs.push("FA Output is only for Field Awards Household");
   if (monitoringOnly && (rateFieldAwards || isYes(rawIpcr))) errs.push("Monitoring Only can't be combined with IPCR or Field Awards");
   if (weight !== null && (Number.isNaN(weight) || weight < 0 || weight > 100)) errs.push(`Invalid round weight "${rawWeight}"`);

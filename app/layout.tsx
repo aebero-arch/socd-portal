@@ -1,23 +1,14 @@
 import type { Metadata } from "next";
-import { Space_Grotesk, Public_Sans, IBM_Plex_Mono } from "next/font/google";
+import { Public_Sans } from "next/font/google";
 import "./globals.css";
 
-const spaceGrotesk = Space_Grotesk({
-  variable: "--font-space-grotesk",
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-});
-
+// One typeface for the whole portal: Public Sans, an open font made for government
+// websites. Plain and readable, with figures that line up in tables.
 const publicSans = Public_Sans({
   variable: "--font-public-sans",
   subsets: ["latin"],
-  weight: ["400", "500", "600"],
-});
-
-const plexMono = IBM_Plex_Mono({
-  variable: "--font-plex-mono",
-  subsets: ["latin"],
-  weight: ["400", "500"],
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
 });
 
 // Vercel sets VERCEL_ENV to "preview" for every branch except main, so the dev
@@ -37,7 +28,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body
-        className={`${spaceGrotesk.variable} ${publicSans.variable} ${plexMono.variable} antialiased`}
+        className={`${publicSans.variable} antialiased`}
       >
         {isDevSite && (
           <>

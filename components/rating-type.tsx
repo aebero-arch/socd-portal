@@ -83,7 +83,7 @@ export function RatingTypePicker({
             onChange={(e) => onChange({ ...value, fa_output: matchFaOutput(e.target.value) })}
             className={selectCls}
           >
-            <option value="">Narrative Report or Data Files…</option>
+            <option value="">No NR/DF tag</option>
             {FA_OUTPUTS.map((o) => (
               <option key={o.id} value={o.id}>
                 {o.label}
@@ -135,7 +135,7 @@ export function RatingTypeBadges({ value, showUnset = true }: { value: Partial<R
       {value.rate_field_awards && (
         <span className={`${base} bg-purple-50 text-purple-700 border-purple-200`}>
           Field Awards{value.fa_category ? ` · ${value.fa_category}` : ""}
-          {value.fa_category === "Household" ? ` · ${output ? output.id : "NR/DF not set"}` : ""}
+          {output ? ` · ${output.id}` : ""}
         </span>
       )}
     </>

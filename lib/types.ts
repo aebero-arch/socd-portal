@@ -110,7 +110,7 @@ export type RatingType = {
   rate_ipcr: boolean;
   rate_field_awards: boolean;
   fa_category: FaCategory | null;
-  /** Household only: which output of its round this deliverable is. */
+  /** Household only: which output of its round this deliverable is; null = not a round output. */
   fa_output: FaOutput | null;
   /** Listed for monitoring only (e.g. a training): never rated, by choice. */
   monitoring_only: boolean;
@@ -125,9 +125,6 @@ export function matchFaCategory(value: string | null | undefined): FaCategory | 
 /** Why a rating type can't be saved, or null when it can. */
 export function ratingTypeProblem(t: Partial<RatingType>): string | null {
   if (t.rate_field_awards && !t.fa_category) return "Choose a Field Awards category.";
-  if (t.rate_field_awards && t.fa_category === "Household" && !t.fa_output) {
-    return "Choose whether this Household deliverable is the Narrative Report or the Data Files.";
-  }
   return null;
 }
 

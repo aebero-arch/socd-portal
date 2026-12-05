@@ -1222,10 +1222,11 @@ def _clean_domain(value) -> Optional[str]:
     return match
 
 def _clean_rating_type(rate_ipcr, rate_field_awards, fa_category, fa_output=None, monitoring_only=False, strict=True):
-    """Normalises an activity's rating type. Field Awards needs one known category, and a
-    Household one needs its output (Narrative Report or Data Files). Monitoring only means
-    no rating at all. `strict=False` (copying stored rows) lets an untagged Household
-    deliverable through. Returns (ipcr, fa, category, output, monitoring_only)."""
+    """Normalises an activity's rating type. Field Awards needs one known category; a
+    Household one may also be tagged as its round's Narrative Report or Data Files (or
+    left untagged). Monitoring only means no rating at all. `strict` is kept for callers
+    and has no effect now that the tag is optional.
+    Returns (ipcr, fa, category, output, monitoring_only)."""
     ipcr = bool(rate_ipcr)
     fa = bool(rate_field_awards)
     if monitoring_only:
@@ -1242,8 +1243,6 @@ def _clean_rating_type(rate_ipcr, rate_field_awards, fa_category, fa_output=None
             detail="Choose a Field Awards category: " + ", ".join(FA_CATEGORIES) + ".",
         )
     output = _clean_fa_output(fa_output) if match == "Household" else None
-    if match == "Household" and output is None and strict:
-        raise HTTPException(status_code=400, detail="Choose whether this Household deliverable is the Narrative Report or the Data Files.")
     return ipcr, True, match, output, False
 
 PERIOD_ORDER = ["January", "February", "March", "April", "May", "June", "July", "August",
