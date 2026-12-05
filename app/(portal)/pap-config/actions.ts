@@ -2,7 +2,7 @@
 
 import { backendUrl, getAuthorizationHeaders, getServerToken } from "@/lib/api/server";
 import { revalidatePath } from "next/cache";
-import type { Pap, PapActivity, PapYears, ActivityType, FocalAssignment, StaffOption, FaCategory } from "@/lib/types";
+import type { Pap, PapActivity, PapYears, ActivityType, FocalAssignment, StaffOption, FaCategory, FaOutput, SurveyDomain } from "@/lib/types";
 
 async function getAuthHeaders() {
   const token = await getServerToken();
@@ -26,10 +26,19 @@ export interface ActivityTemplateItem {
   rate_ipcr?: boolean;
   rate_field_awards?: boolean;
   fa_category?: FaCategory | null;
+  /** "NR" / "DF" for Household; "" or null clears it. */
+  fa_output?: FaOutput | "" | null;
+  monitoring_only?: boolean;
+}
+
+/** Import rows can also set their round's weight and survey domain. */
+export interface ImportActivityItem extends ActivityTemplateItem {
+  round_weight?: number | null;
+  survey_domain?: SurveyDomain | null;
 }
 
 /** One row of the whole-year import: an activity plus the name of its PAP. */
-export interface YearActivityRow extends ActivityTemplateItem {
+export interface YearActivityRow extends ImportActivityItem {
   pap_name: string;
 }
 
@@ -37,7 +46,7 @@ export interface CreatePapPayload {
   name: string;
   service: string;
   year: number;
-  outputs: ActivityTemplateItem[];
+  outputs: ImportActivityItem[];
 }
 
 export interface AddActivityPayload {
@@ -52,6 +61,9 @@ export interface AddActivityPayload {
   rate_ipcr?: boolean;
   rate_field_awards?: boolean;
   fa_category?: FaCategory | null;
+  /** "NR" / "DF" for Household; "" or null clears it. */
+  fa_output?: FaOutput | "" | null;
+  monitoring_only?: boolean;
 }
 
 export interface UpdateActivityPayload {
@@ -65,6 +77,9 @@ export interface UpdateActivityPayload {
   rate_ipcr?: boolean;
   rate_field_awards?: boolean;
   fa_category?: FaCategory | null;
+  /** "NR" / "DF" for Household; "" or null clears it. */
+  fa_output?: FaOutput | "" | null;
+  monitoring_only?: boolean;
 }
 
 export async function createPap(
@@ -155,7 +170,7 @@ export async function addActivityToPap(
 
 export async function addActivitiesBulk(
   papId: string,
-  activities: ActivityTemplateItem[]
+  activities: ImportActivityItem[]
 ): Promise<{ success: boolean; error?: string; count?: number; data?: PapActivity[] }> {
   try {
     const headers = await getAuthHeaders();

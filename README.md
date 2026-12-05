@@ -95,6 +95,20 @@ years were added were given the year they were created.
 New staff can sign in with Google if their directory email is a Google
 account. Password sign-in only works for accounts that have a password set.
 
+### Field Awards Household tags and rounds
+
+On every activity form, **Rated for** offers IPCR, Field Awards (one category) or
+**Monitoring only** (tracked, never rated: its rating cells stay blank, with no
+"Rating not set" warning). A Field Awards **Household** deliverable must also say
+whether it is the round's **Narrative Report** or **Data Files**; each PAP has at
+most one of each per month or quarter (the API refuses a second one).
+
+A **round** is a PAP + period with a tagged NR and/or DF. Rating Settings lists the
+year's rounds with their **weight** and **survey domain** (Provincial / Regional /
+National) and shows the total against the manual's 50. Only Provincial rounds are
+rated per province. The import template's FA Output, Round Weight, Survey Domain and
+Monitoring Only columns set the same things. Copying a year copies the rounds too.
+
 ### Rating Settings and the year lock
 
 **PAP Configuration → Rating Settings** holds, per year, how ratings are counted:

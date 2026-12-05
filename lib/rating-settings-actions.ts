@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { backendUrl, getAuthorizationHeaders, getServerToken } from "@/lib/api/server";
-import type { RatingSettings, RatingSettingsInfo } from "@/lib/types";
+import type { RatingRoundsInfo, RatingSettings, RatingSettingsInfo, SurveyDomain } from "@/lib/types";
 
 async function headers(): Promise<Record<string, string>> {
   const token = await getServerToken();
@@ -64,6 +64,41 @@ export async function setYearLock(
     revalidatePath("/pap-config");
     revalidatePath("/pap-config/rating-settings");
     return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+/** A year's Field Awards Household rounds with their weights and domains; null if they couldn't be loaded. */
+export async function getRatingRounds(year: number): Promise<RatingRoundsInfo | null> {
+  try {
+    const res = await fetch(`${backendUrl}/api/rating-rounds/${year}`, { headers: await headers(), cache: "no-store" });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Save round weights and survey domains (SuperAdmin/RSSO). */
+export async function saveRatingRounds(
+  year: number,
+  rounds: { pap_id: string; period: string; weight: number | null; domain: SurveyDomain | null }[]
+): Promise<{ success: boolean; error?: string; data?: RatingRoundsInfo }> {
+  try {
+    const res = await fetch(`${backendUrl}/api/rating-rounds/${year}`, {
+      method: "PUT",
+      headers: await headers(),
+      body: JSON.stringify({ rounds }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const detail = Array.isArray(data.detail)
+        ? "Each weight must be a number from 0 to 100."
+        : data.detail;
+      return { success: false, error: detail || "Failed to save the rounds" };
+    }
+    revalidatePath("/pap-config/rating-settings");
+    return { success: true, data };
   } catch (err: any) {
     return { success: false, error: err.message };
   }

@@ -164,7 +164,9 @@ function groupActivitiesHierarchical(acts: PapActivity[]): CategoryGroup[] {
 }
 
 /** A rating cell while the criteria are being set up: "—" if the activity is rated for this type, else N/A. */
-function PendingRating({ applies, label }: { applies: boolean; label: string }) {
+function PendingRating({ applies, label, monitoringOnly }: { applies: boolean; label: string; monitoringOnly?: boolean }) {
+  // Monitoring-only activities are never rated, by choice: their cells stay blank.
+  if (monitoringOnly) return null;
   if (!applies) {
     return <span className="text-[10px] text-ink-400/30 font-mono" title={`Not rated for ${label}`}>N/A</span>;
   }
@@ -644,11 +646,11 @@ export default function ProvinceTab({
                           {showRatings && (
                             <>
                               <td className="px-3 py-3">
-                                <PendingRating applies={act.rate_field_awards} label="Field Awards" />
+                                <PendingRating applies={act.rate_field_awards} label="Field Awards" monitoringOnly={act.monitoring_only} />
                               </td>
                               {showIpcr && (
                                 <td className="px-3 py-3">
-                                  <PendingRating applies={act.rate_ipcr} label="IPCR" />
+                                  <PendingRating applies={act.rate_ipcr} label="IPCR" monitoringOnly={act.monitoring_only} />
                                 </td>
                               )}
                             </>

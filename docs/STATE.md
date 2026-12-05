@@ -91,6 +91,18 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
   `lib/nav.ts`) until the Field Awards ratings are built; it will follow this
   switch again then.
 
+### NR/DF tags and rounds
+`backend/main.py` → `pap_monitoring.fa_output` ("NR"/"DF"), `pap_monitoring.monitoring_only`, `pap_rounds` (pap_id, period, weight, domain), `_clean_rating_type`, `_period_of`, `_check_one_output`, `_import_rounds`, `_year_rounds`, GET/PUT `/api/rating-rounds/{year}`
+
+- Rating type: monitoring only XOR (IPCR and/or Field Awards). Household needs an
+  output when the rating type is sent; copied rows (copy-year) and date-only edits
+  don't force it.
+- Period = month (monthly), quarter (quarterly) or "one-time". One NR and one DF
+  per PAP + period (409).
+- Rounds are derived from tagged activities; `pap_rounds` only stores weight and
+  domain. Rows whose period lost its tags stay but are ignored. Saving is locked
+  with the year.
+
 ### Rating settings and year lock
 `backend/main.py` → `rating_settings` table, `DEFAULT_RATING_SETTINGS`, `_rating_settings`, `_check_rating_settings`, `_refuse_if_locked`, `_may_edit`
 

@@ -313,6 +313,21 @@ def init_db():
                     updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
             """))
+            # Field Awards Household rounds: one per PAP and period that has a tagged
+            # Narrative Report or Data Files deliverable. Holds the round's weight and
+            # survey domain (Provincial / Regional / National). Rows for periods that no
+            # longer have tagged deliverables are kept but ignored.
+            db.execute(text("""
+                CREATE TABLE IF NOT EXISTS pap_rounds (
+                    pap_id      CHAR(36)     NOT NULL,
+                    period      VARCHAR(32)  NOT NULL,
+                    weight      DECIMAL(6,2) NULL,
+                    domain      VARCHAR(16)  NULL,
+                    updated_by  CHAR(36)     NULL,
+                    updated_at  TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    PRIMARY KEY (pap_id, period)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+            """))
             # One row per PAP year whose ratings RSSO has released to PSO accounts.
             # No row (or released = FALSE) means PSO accounts don't see that year's ratings.
             db.execute(text("""
@@ -343,6 +358,10 @@ def init_db():
                 ("pap_submissions", "actual_start",     "ALTER TABLE pap_submissions ADD COLUMN actual_start DATE NULL"),
                 # Order of deliverables within their period, set by dragging in PAP Configuration.
                 ("pap_monitoring", "sort_order",        "ALTER TABLE pap_monitoring ADD COLUMN sort_order INT NULL"),
+                # Field Awards Household output: "NR" (Narrative Report) or "DF" (Data Files).
+                ("pap_monitoring", "fa_output",         "ALTER TABLE pap_monitoring ADD COLUMN fa_output VARCHAR(8) NULL"),
+                # Listed for monitoring only (e.g. a training): never rated, by choice.
+                ("pap_monitoring", "monitoring_only",   "ALTER TABLE pap_monitoring ADD COLUMN monitoring_only BOOLEAN NOT NULL DEFAULT FALSE"),
             ]
             for table, column, ddl in migrations:
                 exists = db.execute(text("""
@@ -829,6 +848,8 @@ class ActivityCreate(BaseModel):
     rate_ipcr: bool = False
     rate_field_awards: bool = False
     fa_category: Optional[str] = Field(default=None, max_length=32)
+    fa_output: Optional[str] = Field(default=None, max_length=32)
+    monitoring_only: bool = False
 
 class ActivityPatch(BaseModel):
     # Activity template fields only (no per-province data)
@@ -842,6 +863,8 @@ class ActivityPatch(BaseModel):
     rate_ipcr: Optional[bool] = None
     rate_field_awards: Optional[bool] = None
     fa_category: Optional[str] = Field(default=None, max_length=32)
+    fa_output: Optional[str] = Field(default=None, max_length=32)   # "" clears it
+    monitoring_only: Optional[bool] = None
 
 class SubmissionUpsert(BaseModel):
     # Actual dates: start and end, sent together. YYYY-MM-DD, or "" to clear.
@@ -909,6 +932,12 @@ class PapActivityTemplate(BaseModel):
     rate_ipcr: bool = False
     rate_field_awards: bool = False
     fa_category: Optional[str] = Field(default=None, max_length=32)
+    fa_output: Optional[str] = Field(default=None, max_length=32)
+    monitoring_only: bool = False
+    # The round (PAP + period) this deliverable belongs to: its weight and survey domain.
+    # Only for Field Awards Household NR/DF rows; blank leaves the round as it is.
+    round_weight: Optional[float] = Field(default=None, ge=0, le=100)
+    survey_domain: Optional[str] = Field(default=None, max_length=32)
 
 class YearActivityRow(PapActivityTemplate):
     """One row of the whole-year import: an activity plus the name of the PAP it belongs to."""
@@ -920,6 +949,15 @@ class ActivityYearImport(BaseModel):
 
 class RatingReleaseUpdate(BaseModel):
     released: bool
+
+class RoundUpdate(BaseModel):
+    pap_id: str = Field(max_length=36)
+    period: str = Field(max_length=32)
+    weight: Optional[float] = Field(default=None, ge=0, le=100)
+    domain: Optional[str] = Field(default=None, max_length=32)
+
+class RoundsUpdate(BaseModel):
+    rounds: List[RoundUpdate] = Field(max_length=2000)
 
 # ─────────────────────────────────────────────
 # Rating settings (per PAP year)
@@ -1161,13 +1199,41 @@ def _may_edit(user, settings: dict, key: str) -> bool:
 # Field Awards categories. An activity rated for Field Awards belongs to exactly one.
 FA_CATEGORIES = ["Household", "Agri", "Establishment", "Censuses", "CBMS"]
 
-def _clean_rating_type(rate_ipcr, rate_field_awards, fa_category):
-    """Normalises an activity's rating type. Field Awards needs one known category;
-    without Field Awards the category is cleared. Returns (ipcr, fa, category)."""
+FA_OUTPUTS = {"nr": "NR", "narrative report": "NR", "df": "DF", "data files": "DF", "data file": "DF"}
+FA_OUTPUT_NAMES = {"NR": "Narrative Report", "DF": "Data Files"}
+SURVEY_DOMAINS = ["Provincial", "Regional", "National"]
+
+def _clean_fa_output(value) -> Optional[str]:
+    """ "NR" / "DF" from NR, DF, Narrative Report or Data Files (any case); None if blank."""
+    wanted = " ".join((value or "").split()).lower()
+    if not wanted:
+        return None
+    if wanted not in FA_OUTPUTS:
+        raise HTTPException(status_code=400, detail=f'Unknown Field Awards output "{value}". Use Narrative Report or Data Files.')
+    return FA_OUTPUTS[wanted]
+
+def _clean_domain(value) -> Optional[str]:
+    wanted = (value or "").strip().lower()
+    if not wanted:
+        return None
+    match = next((d for d in SURVEY_DOMAINS if d.lower() == wanted), None)
+    if not match:
+        raise HTTPException(status_code=400, detail=f'Unknown survey domain "{value}". Use Provincial, Regional or National.')
+    return match
+
+def _clean_rating_type(rate_ipcr, rate_field_awards, fa_category, fa_output=None, monitoring_only=False, strict=True):
+    """Normalises an activity's rating type. Field Awards needs one known category, and a
+    Household one needs its output (Narrative Report or Data Files). Monitoring only means
+    no rating at all. `strict=False` (copying stored rows) lets an untagged Household
+    deliverable through. Returns (ipcr, fa, category, output, monitoring_only)."""
     ipcr = bool(rate_ipcr)
     fa = bool(rate_field_awards)
+    if monitoring_only:
+        if ipcr or fa:
+            raise HTTPException(status_code=400, detail="An activity is either rated or for monitoring only, not both.")
+        return False, False, None, None, True
     if not fa:
-        return ipcr, False, None
+        return ipcr, False, None, None, False
     wanted = (fa_category or "").strip().lower()
     match = next((c for c in FA_CATEGORIES if c.lower() == wanted), None)
     if not match:
@@ -1175,7 +1241,67 @@ def _clean_rating_type(rate_ipcr, rate_field_awards, fa_category):
             status_code=400,
             detail="Choose a Field Awards category: " + ", ".join(FA_CATEGORIES) + ".",
         )
-    return ipcr, True, match
+    output = _clean_fa_output(fa_output) if match == "Household" else None
+    if match == "Household" and output is None and strict:
+        raise HTTPException(status_code=400, detail="Choose whether this Household deliverable is the Narrative Report or the Data Files.")
+    return ipcr, True, match, output, False
+
+PERIOD_ORDER = ["January", "February", "March", "April", "May", "June", "July", "August",
+                "September", "October", "November", "December", "Q1", "Q2", "Q3", "Q4", "one-time"]
+
+def _period_of(activity_type, quarter, month) -> str:
+    """The period an activity belongs to: its month, its quarter, or "one-time"."""
+    if activity_type == "monthly" and month:
+        return month
+    if activity_type == "quarterly" and quarter:
+        return quarter
+    return "one-time"
+
+def _check_one_output(db, pap_id: str, period: str, output: Optional[str], exclude_id: Optional[str] = None):
+    """A PAP has at most one Narrative Report and one Data Files deliverable per period."""
+    if not output:
+        return
+    rows = db.execute(text("""
+        SELECT id, activity_type, quarter, month, output_deliverable FROM pap_monitoring
+        WHERE pap_id = :pap_id AND fa_output = :output AND rate_field_awards AND fa_category = 'Household'
+    """), {"pap_id": pap_id, "output": output}).fetchall()
+    for r in rows:
+        if r.id != exclude_id and _period_of(r.activity_type, r.quarter, r.month) == period:
+            label = "the one-time round" if period == "one-time" else period
+            raise HTTPException(
+                status_code=409,
+                detail=f'This PAP already has a {FA_OUTPUT_NAMES[output]} for {label}: "{r.output_deliverable}". '
+                       "Each period has at most one Narrative Report and one Data Files.",
+            )
+
+def _set_round(db, pap_id: str, period: str, weight, domain, user_id=None):
+    """Saves a round's weight and survey domain (None clears it)."""
+    params = {"pap_id": pap_id, "period": period, "weight": weight, "domain": domain, "by": user_id}
+    if db.execute(text("SELECT 1 FROM pap_rounds WHERE pap_id = :pap_id AND period = :period"), params).fetchone():
+        db.execute(text("UPDATE pap_rounds SET weight = :weight, domain = :domain, updated_by = :by "
+                        "WHERE pap_id = :pap_id AND period = :period"), params)
+    else:
+        db.execute(text("INSERT INTO pap_rounds (pap_id, period, weight, domain, updated_by) "
+                        "VALUES (:pap_id, :period, :weight, :domain, :by)"), params)
+
+def _import_rounds(rows, pap_of):
+    """Round weights and domains given on import rows, as {(pap_id, period): (weight, domain)}.
+    Rows of the same round must agree. Only Household NR/DF rows may carry them."""
+    found = {}
+    for row in rows:
+        if row.round_weight is None and not (row.survey_domain or "").strip():
+            continue
+        name = row.output_deliverable
+        is_round = (row.rate_field_awards and (row.fa_category or "").strip().lower() == "household"
+                    and _clean_fa_output(row.fa_output))
+        if not is_round:
+            raise HTTPException(status_code=400, detail=f'"{name}": a round weight or survey domain needs a Field Awards Household Narrative Report or Data Files deliverable.')
+        key = (pap_of(row), _period_of(row.activity_type, row.quarter, row.month))
+        value = (row.round_weight, _clean_domain(row.survey_domain))
+        if key in found and found[key] != value:
+            raise HTTPException(status_code=400, detail=f'"{name}": its round weight or survey domain differs from the other deliverable of the same period.')
+        found[key] = value
+    return found
 
 def _check_date_range(start, end, what: str):
     """A start date must not fall after its end date."""
@@ -1186,11 +1312,15 @@ def _insert_activity(db, pap_id: str, act, deadline=None, start_date=None) -> st
     """Adds one activity at the end of a PAP's order and returns its id. `act` is a
     PapActivityTemplate, ActivityCreate or a pap_monitoring row; `deadline` and
     `start_date` override its due end and start dates."""
-    ipcr, fa, category = _clean_rating_type(
+    ipcr, fa, category, output, monitoring = _clean_rating_type(
         getattr(act, "rate_ipcr", False),
         getattr(act, "rate_field_awards", False),
         getattr(act, "fa_category", None),
+        getattr(act, "fa_output", None),
+        getattr(act, "monitoring_only", False),
+        strict=not hasattr(act, "_mapping"),   # stored rows (copy year) may be untagged
     )
+    _check_one_output(db, pap_id, _period_of(act.activity_type, act.quarter, act.month), output)
     end = deadline if deadline is not None else act.deadline
     start = start_date if start_date is not None else getattr(act, "start_date", None)
     if not start:
@@ -1207,16 +1337,16 @@ def _insert_activity(db, pap_id: str, act, deadline=None, start_date=None) -> st
     db.execute(text("""
         INSERT INTO pap_monitoring
         (id, pap_id, activity_type, quarter, month, output_deliverable, start_date, deadline, response_rate_fillable,
-         rate_ipcr, rate_field_awards, fa_category, sort_order)
+         rate_ipcr, rate_field_awards, fa_category, fa_output, monitoring_only, sort_order)
         VALUES (:id, :pap_id, :activity_type, :quarter, :month, :output_deliverable, :start_date, :deadline, :rfill,
-                :ipcr, :fa, :category, :sort_order)
+                :ipcr, :fa, :category, :output, :monitoring, :sort_order)
     """), {
         "id": act_id, "pap_id": pap_id,
         "activity_type": act.activity_type, "quarter": act.quarter, "month": act.month,
         "output_deliverable": act.output_deliverable,
         "start_date": start, "deadline": end,
         "rfill": act.response_rate_fillable,
-        "ipcr": ipcr, "fa": fa, "category": category,
+        "ipcr": ipcr, "fa": fa, "category": category, "output": output, "monitoring": monitoring,
         "sort_order": next_order,
     })
     return act_id
@@ -1661,8 +1791,11 @@ def create_pap(body: PapCreate, request: Request, user=Depends(verify_session), 
     try:
         db.execute(text("INSERT INTO paps (id, name, service, year) VALUES (:id, :name, :service, :year)"),
                    {"id": pap_id, "name": body.name, "service": service, "year": year})
+        rounds = _import_rounds(body.outputs, lambda _row: pap_id)
         for out in body.outputs:
             _insert_activity(db, pap_id, out)
+        for (rp, period), (weight, domain) in rounds.items():
+            _set_round(db, rp, period, weight, domain, user.id)
         db.commit()
         pap_row = db.execute(text("SELECT * FROM paps WHERE id = :id"), {"id": pap_id}).fetchone()
         audit(db, "pap.created", actor=user, target=body.name, request=request)
@@ -1710,6 +1843,7 @@ def delete_pap(id: str, request: Request, user=Depends(verify_session), db: Sess
         # pap_monitoring rows cascade-delete via FK
         db.execute(text("DELETE FROM pap_monitoring WHERE pap_id = :id"), {"id": id})
         db.execute(text("DELETE FROM pap_focal_persons WHERE pap_id = :id"), {"id": id})
+        db.execute(text("DELETE FROM pap_rounds WHERE pap_id = :id"), {"id": id})
         db.execute(text("DELETE FROM paps WHERE id = :id"), {"id": id})
         db.commit()
         audit(db, "pap.deleted", actor=user, target=id, request=request)
@@ -1768,8 +1902,11 @@ def add_activities_bulk(body: ActivityBulkCreate, request: Request, user=Depends
     _refuse_if_locked(db, _pap_year(db, body.pap_id))
     created = []
     try:
+        rounds = _import_rounds(body.activities, lambda _row: body.pap_id)
         for act in body.activities:
             created.append(_insert_activity(db, body.pap_id, act))
+        for (rp, period), (weight, domain) in rounds.items():
+            _set_round(db, rp, period, weight, domain, user.id)
         db.commit()
         rows = db.execute(text("SELECT * FROM pap_monitoring WHERE pap_id = :pap_id ORDER BY sort_order, deadline"), {"pap_id": body.pap_id}).fetchall()
         audit(db, "activity.imported", actor=user, target=body.pap_id, request=request)
@@ -1803,10 +1940,13 @@ def import_activities_for_year(body: ActivityYearImport, request: Request, user=
         raise HTTPException(status_code=400, detail=f"These PAPs aren't in {year}: {shown}. Add them first or fix the names.")
     per_pap = {}
     try:
+        rounds = _import_rounds(body.rows, lambda row: by_name[" ".join(row.pap_name.split()).lower()])
         for row in body.rows:
             pap_id = by_name[" ".join(row.pap_name.split()).lower()]
             _insert_activity(db, pap_id, row)
             per_pap[pap_id] = per_pap.get(pap_id, 0) + 1
+        for (rp, period), (weight, domain) in rounds.items():
+            _set_round(db, rp, period, weight, domain, user.id)
         db.commit()
     except HTTPException:
         db.rollback()
@@ -1844,18 +1984,33 @@ def patch_activity_template(id: str, body: ActivityPatch, request: Request, user
             "due",
         )
     # Rating type: merge what was sent with what is stored, then check the combination.
-    if body.rate_ipcr is not None or body.rate_field_awards is not None or body.fa_category is not None:
-        current = db.execute(
-            text("SELECT rate_ipcr, rate_field_awards, fa_category FROM pap_monitoring WHERE id = :id"), {"id": id}
-        ).fetchone()
+    rating_sent = any(v is not None for v in (
+        body.rate_ipcr, body.rate_field_awards, body.fa_category, body.fa_output, body.monitoring_only))
+    period_sent = any(v is not None for v in (body.activity_type, body.quarter, body.month))
+    if rating_sent or period_sent:
+        current = db.execute(text(
+            "SELECT pap_id, activity_type, quarter, month, rate_ipcr, rate_field_awards, fa_category, fa_output, "
+            "monitoring_only FROM pap_monitoring WHERE id = :id"
+        ), {"id": id}).fetchone()
         if not current:
             raise HTTPException(status_code=404, detail="Activity not found")
-        ipcr, fa, category = _clean_rating_type(
+        ipcr, fa, category, output, monitoring = _clean_rating_type(
             current.rate_ipcr if body.rate_ipcr is None else body.rate_ipcr,
             current.rate_field_awards if body.rate_field_awards is None else body.rate_field_awards,
             current.fa_category if body.fa_category is None else body.fa_category,
+            current.fa_output if body.fa_output is None else body.fa_output,
+            current.monitoring_only if body.monitoring_only is None else body.monitoring_only,
+            strict=rating_sent,   # a date or period edit alone doesn't force tagging
         )
-        fields.update({"rate_ipcr": ipcr, "rate_field_awards": fa, "fa_category": category})
+        period = _period_of(
+            body.activity_type or current.activity_type,
+            current.quarter if body.quarter is None else body.quarter,
+            current.month if body.month is None else body.month,
+        )
+        _check_one_output(db, current.pap_id, period, output, exclude_id=id)
+        if rating_sent:
+            fields.update({"rate_ipcr": ipcr, "rate_field_awards": fa, "fa_category": category,
+                           "fa_output": output, "monitoring_only": monitoring})
     if not fields:
         raise HTTPException(status_code=400, detail="No fields to update")
     set_clause = ", ".join(f"{k} = :{k}" for k in fields)
@@ -2135,6 +2290,10 @@ def copy_paps_to_year(body: PapCopyYear, request: Request, user=Depends(verify_s
                 INSERT INTO pap_focal_persons (pap_id, office, focal_id, alternate_id)
                 SELECT :new_id, office, focal_id, alternate_id FROM pap_focal_persons WHERE pap_id = :old_id
             """), {"new_id": new_pap_id, "old_id": pap.id})
+            db.execute(text("""
+                INSERT INTO pap_rounds (pap_id, period, weight, domain, updated_by)
+                SELECT :new_id, period, weight, domain, :by FROM pap_rounds WHERE pap_id = :old_id
+            """), {"new_id": new_pap_id, "old_id": pap.id, "by": user.id})
             copied.append(pap.name)
         db.commit()
     except Exception as e:
@@ -2318,6 +2477,69 @@ def save_rating_settings(year: int, body: RatingSettingsBody, request: Request, 
         raise server_error("Error saving the rating settings", e)
     audit(db, "rating_settings.saved", actor=user, target=str(year), request=request)
     return {"year": year, **_rating_settings(db, year)}
+
+def _year_rounds(db, year: int) -> list:
+    """The year's Field Awards Household rounds: each PAP + period with a tagged Narrative
+    Report or Data Files deliverable, with its weight and survey domain."""
+    acts = db.execute(text("""
+        SELECT pm.id, pm.pap_id, p.name AS pap_name, pm.activity_type, pm.quarter, pm.month,
+               pm.output_deliverable, pm.deadline, pm.fa_output
+        FROM pap_monitoring pm JOIN paps p ON p.id = pm.pap_id
+        WHERE p.year = :y AND pm.rate_field_awards AND pm.fa_category = 'Household' AND pm.fa_output IS NOT NULL
+    """), {"y": year}).fetchall()
+    saved = {
+        (r.pap_id, r.period): r
+        for r in db.execute(text("""
+            SELECT r.pap_id, r.period, r.weight, r.domain FROM pap_rounds r
+            JOIN paps p ON p.id = r.pap_id WHERE p.year = :y
+        """), {"y": year}).fetchall()
+    }
+    rounds = {}
+    for a in acts:
+        period = _period_of(a.activity_type, a.quarter, a.month)
+        key = (a.pap_id, period)
+        if key not in rounds:
+            s = saved.get(key)
+            rounds[key] = {
+                "pap_id": a.pap_id, "pap_name": a.pap_name, "period": period,
+                "weight": float(s.weight) if s and s.weight is not None else None,
+                "domain": s.domain if s else None,
+                "nr": None, "df": None,
+            }
+        rounds[key][a.fa_output.lower()] = {
+            "id": a.id, "output_deliverable": a.output_deliverable,
+            "deadline": a.deadline.isoformat() if a.deadline else None,
+        }
+    order = {p: i for i, p in enumerate(PERIOD_ORDER)}
+    return sorted(rounds.values(), key=lambda r: ((r["pap_name"] or "").lower(), order.get(r["period"], 99)))
+
+@app.get("/api/rating-rounds/{year}")
+def get_rating_rounds(year: int, user=Depends(verify_session), db: Session = Depends(get_db)):
+    year = _clean_year(year)
+    rounds = _year_rounds(db, year)
+    return {"year": year, "rounds": rounds, "locked": _year_locked(db, year)}
+
+@app.put("/api/rating-rounds/{year}")
+def save_rating_rounds(year: int, body: RoundsUpdate, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+    """Save round weights and survey domains (RSSO/SuperAdmin). Only rounds that exist
+    in the year (a PAP + period with a tagged NR or DF) can be saved."""
+    year = _clean_year(year)
+    _refuse_if_locked(db, year)
+    existing = {(r["pap_id"], r["period"]) for r in _year_rounds(db, year)}
+    try:
+        for r in body.rounds:
+            if (r.pap_id, r.period) not in existing:
+                raise HTTPException(status_code=400, detail="Some rounds are no longer in this year. Reload the page and try again.")
+            _set_round(db, r.pap_id, r.period, r.weight, _clean_domain(r.domain), user.id)
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        raise server_error("Error saving the rounds", e)
+    audit(db, "rating_rounds.saved", actor=user, target=str(year), request=request)
+    return {"year": year, "rounds": _year_rounds(db, year), "locked": False}
 
 @app.put("/api/rating-settings/{year}/lock")
 def set_year_lock(year: int, body: YearLockUpdate, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):

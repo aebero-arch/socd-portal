@@ -9,7 +9,8 @@ import {
   FileSpreadsheet, Upload, Download, UserCheck, Copy,
 } from "lucide-react";
 import type { Pap, PortalRole, ActivityType, PapActivity, FocalAssignment, StaffOption, RatingType } from "@/lib/types";
-import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, ratingTypeProblem, fmtDateRange, REGIONAL_FOCAL } from "@/lib/types";
+import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, matchFaOutput, ratingTypeProblem, fmtDateRange, REGIONAL_FOCAL, SURVEY_DOMAINS } from "@/lib/types";
+import type { SurveyDomain } from "@/lib/types";
 import { RatingTypePicker, RatingTypeBadges } from "@/components/rating-type";
 import SortableList from "@/components/sortable-list";
 import FocalPersonsModal from "./focal-persons-modal";
@@ -29,7 +30,7 @@ import {
   getPapConfigOverview,
   reorderActivities,
 } from "./actions";
-import type { PapWithDetails, ActivityTemplateItem } from "./actions";
+import type { PapWithDetails, ActivityTemplateItem, ImportActivityItem } from "./actions";
 
 /** Column headers of the activity import. The whole-year file starts with a "PAP" column. */
 const TEMPLATE_HEADERS = [
@@ -43,6 +44,10 @@ const TEMPLATE_HEADERS = [
   "IPCR",
   "Field Awards",
   "Field Awards Category",
+  "FA Output",
+  "Round Weight",
+  "Survey Domain",
+  "Monitoring Only",
 ];
 
 /**
@@ -59,7 +64,7 @@ export function downloadActivityTemplate(options?: { year: number; papNames: str
   ws["!cols"] = [
     ...(forYear ? [{ wch: 40 }] : []),
     { wch: 20 }, { wch: 14 }, { wch: 10 }, { wch: 50 }, { wch: 14 }, { wch: 14 }, { wch: 24 },
-    { wch: 8 }, { wch: 14 }, { wch: 22 },
+    { wch: 8 }, { wch: 14 }, { wch: 22 }, { wch: 18 }, { wch: 13 }, { wch: 14 }, { wch: 16 },
   ];
 
   const instructionHeaders = ["Column / Field", "Required?", "Accepted Values", "Notes / Instructions"];
@@ -101,6 +106,30 @@ export function downloadActivityTemplate(options?: { year: number; papNames: str
       "If Field Awards is Yes",
       FA_CATEGORIES.join(", "),
       "Exactly one category. Leave blank when Field Awards is No.",
+    ],
+    [
+      "FA Output",
+      "If the category is Household",
+      "Narrative Report or Data Files (NR or DF also work)",
+      "Which output of the round this is. Each PAP has at most one of each per month or quarter.",
+    ],
+    [
+      "Round Weight",
+      "No",
+      "A number, e.g. 7",
+      "The round's weight in the Household rating (PAP + month/quarter). Only on Narrative Report or Data Files rows; both rows of a round must agree. Can also be set later in Rating Settings.",
+    ],
+    [
+      "Survey Domain",
+      "No",
+      SURVEY_DOMAINS.join(", "),
+      "Only Provincial rounds are rated per province. Same rules as Round Weight.",
+    ],
+    [
+      "Monitoring Only",
+      "No",
+      "Yes or No",
+      "Yes for deliverables tracked but never rated (e.g. a training). Leave IPCR and Field Awards blank.",
     ],
   ];
 
@@ -355,11 +384,15 @@ function BuilderActivityRow({
           rate_ipcr: !!item.rate_ipcr,
           rate_field_awards: !!item.rate_field_awards,
           fa_category: item.fa_category ?? null,
+          fa_output: item.fa_output || null,
+          monitoring_only: !!item.monitoring_only,
         }}
         onChange={(next) => {
           onChange("rate_ipcr", next.rate_ipcr);
           onChange("rate_field_awards", next.rate_field_awards);
           onChange("fa_category", next.fa_category);
+          onChange("fa_output", next.fa_output);
+          onChange("monitoring_only", next.monitoring_only);
         }}
       />
     </div>
@@ -503,9 +536,10 @@ function AddPapModal({
       return fail(`Deliverable #${badRangeIdx + 1}: the start date must be on or before the end date.`);
     }
 
-    const noCategoryIdx = activeOutputs.findIndex((o) => ratingTypeProblem(o));
-    if (noCategoryIdx >= 0) {
-      return fail(`Deliverable #${noCategoryIdx + 1} is rated for Field Awards but has no category.`);
+    const badRatingIdx = activeOutputs.findIndex((o) => ratingTypeProblem({ ...o, fa_output: o.fa_output || null }));
+    if (badRatingIdx >= 0) {
+      const o = activeOutputs[badRatingIdx];
+      return fail(`Deliverable #${badRatingIdx + 1}: ${ratingTypeProblem({ ...o, fa_output: o.fa_output || null })}`);
     }
 
     if (!service) {
@@ -534,6 +568,8 @@ function AddPapModal({
             rate_ipcr: !!o.rate_ipcr,
             rate_field_awards: !!o.rate_field_awards,
             fa_category: o.fa_category ?? null,
+            fa_output: o.fa_output || null,
+            monitoring_only: !!o.monitoring_only,
             created_at: new Date().toISOString(),
           })),
         });
@@ -852,6 +888,8 @@ function AddActivityToPapModal({
     rate_ipcr: false,
     rate_field_awards: false,
     fa_category: null,
+    fa_output: null,
+    monitoring_only: false,
   });
 
   const { busy: loading, error, run, fail } = useSaveStatus();
@@ -982,6 +1020,8 @@ function EditActivityModal({
     rate_ipcr: !!activity.rate_ipcr,
     rate_field_awards: !!activity.rate_field_awards,
     fa_category: activity.fa_category ?? null,
+    fa_output: activity.fa_output ?? null,
+    monitoring_only: !!activity.monitoring_only,
   });
 
   const { busy: loading, error, run, fail } = useSaveStatus();
@@ -999,6 +1039,7 @@ function EditActivityModal({
       deadline,
       response_rate_fillable: responseRateFillable,
       ...ratingType,
+      fa_output: ratingType.fa_output ?? "",
     }), "Failed to update activity.");
     if (res) {
         onSuccess({
@@ -1194,6 +1235,8 @@ interface ParsedActivityItem extends RatingType {
   start_date: string;
   deadline: string;
   response_rate_fillable: boolean;
+  round_weight: number | null;
+  survey_domain: SurveyDomain | null;
   isValid: boolean;
   errors: string[];
 }
@@ -1230,6 +1273,10 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
   const rawIpcr = getVal(["IPCR", "For IPCR", "IPCR Rating"]);
   const rawFa = getVal(["Field Awards", "For Field Awards", "Field Awards Rating", "FA"]);
   const rawCategory = String(getVal(["Field Awards Category", "FA Category", "Category"])).trim();
+  const rawOutputTag = String(getVal(["FA Output", "Field Awards Output", "Output Type", "NR/DF"])).trim();
+  const rawWeight = String(getVal(["Round Weight", "Weight"])).trim();
+  const rawDomain = String(getVal(["Survey Domain", "Domain"])).trim();
+  const rawMonitoring = getVal(["Monitoring Only", "Monitoring"]);
 
   const parsedDeadline = parseExcelDate(rawDeadline);
   const parsedStart = parseExcelDate(rawStart);
@@ -1254,8 +1301,12 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
     month = matchedMonth || rawMonth || (parsedDeadline && parsedDeadline.includes("-") ? MONTHS[parseInt(parsedDeadline.split("-")[1], 10) - 1] : "January");
   }
 
+  const monitoringOnly = isYes(rawMonitoring);
   const rateFieldAwards = isYes(rawFa) || (!rawFa && !!rawCategory);
   const category = rateFieldAwards ? matchFaCategory(rawCategory) : null;
+  const faOutput = category === "Household" ? matchFaOutput(rawOutputTag) : null;
+  const weight = rawWeight === "" ? null : Number(rawWeight);
+  const domain = SURVEY_DOMAINS.find((d) => d.toLowerCase() === rawDomain.toLowerCase()) ?? null;
 
   const errs: string[] = [];
   if (papKeys) {
@@ -1270,6 +1321,14 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
   if (rateFieldAwards && !category) {
     errs.push(rawCategory ? `Unknown Field Awards category "${rawCategory}"` : "Missing Field Awards category");
   }
+  if (category === "Household" && !faOutput) {
+    errs.push(rawOutputTag ? `Unknown FA Output "${rawOutputTag}"` : "Missing FA Output (Narrative Report or Data Files)");
+  }
+  if (rawOutputTag && category !== "Household") errs.push("FA Output is only for Field Awards Household");
+  if (monitoringOnly && (rateFieldAwards || isYes(rawIpcr))) errs.push("Monitoring Only can't be combined with IPCR or Field Awards");
+  if (weight !== null && (Number.isNaN(weight) || weight < 0 || weight > 100)) errs.push(`Invalid round weight "${rawWeight}"`);
+  if (rawDomain && !domain) errs.push(`Unknown survey domain "${rawDomain}"`);
+  if ((rawWeight || rawDomain) && !faOutput) errs.push("Round Weight and Survey Domain need a Narrative Report or Data Files row");
 
   return {
     pap_name: rawPap,
@@ -1283,6 +1342,10 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
     rate_ipcr: isYes(rawIpcr),
     rate_field_awards: rateFieldAwards,
     fa_category: category,
+    fa_output: faOutput,
+    monitoring_only: monitoringOnly,
+    round_weight: weight !== null && !Number.isNaN(weight) ? weight : null,
+    survey_domain: domain,
     isValid: errs.length === 0,
     errors: errs,
   };
@@ -1358,7 +1421,7 @@ function ImportActivitiesModal({
       return;
     }
 
-    const toSave = (a: ParsedActivityItem): ActivityTemplateItem => ({
+    const toSave = (a: ParsedActivityItem): ImportActivityItem => ({
       activity_type: a.activity_type,
       quarter: a.quarter,
       month: a.month,
@@ -1369,6 +1432,10 @@ function ImportActivitiesModal({
       rate_ipcr: a.rate_ipcr,
       rate_field_awards: a.rate_field_awards,
       fa_category: a.fa_category,
+      fa_output: a.fa_output,
+      monitoring_only: a.monitoring_only,
+      round_weight: a.round_weight,
+      survey_domain: a.survey_domain,
     });
 
     setState({ step: "importing", file, items });

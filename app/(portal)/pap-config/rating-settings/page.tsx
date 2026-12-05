@@ -5,8 +5,9 @@ import { getMe } from "@/lib/me";
 import PageHeader from "@/components/page-header";
 import YearSelect from "@/components/year-select";
 import { pickYear } from "@/lib/types";
-import { getRatingSettings } from "@/lib/rating-settings-actions";
+import { getRatingRounds, getRatingSettings } from "@/lib/rating-settings-actions";
 import RatingSettingsClient from "./rating-settings-client";
+import RoundsSection from "./rounds-section";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +25,7 @@ export default async function RatingSettingsPage({ searchParams }: Props) {
   await requireAccess("/pap-config");
 
   const year = pickYear(yearParam, new Date().getFullYear());
-  const [info, me] = await Promise.all([getRatingSettings(year), getMe()]);
+  const [info, me, rounds] = await Promise.all([getRatingSettings(year), getMe(), getRatingRounds(year)]);
   const thisYear = new Date().getFullYear();
 
   return (
@@ -47,7 +48,10 @@ export default async function RatingSettingsPage({ searchParams }: Props) {
         }
       />
       {info ? (
-        <RatingSettingsClient key={year} info={info} userRole={me?.portal_role ?? null} />
+        <div className="space-y-5 pb-24">
+          <RatingSettingsClient key={year} info={info} userRole={me?.portal_role ?? null} />
+          <RoundsSection key={`rounds-${year}`} year={year} info={rounds} />
+        </div>
       ) : (
         <div className="border border-border rounded-xl bg-surface p-10 text-center text-sm text-ink-400">
           The settings couldn&apos;t be loaded. Please refresh the page or try again later.

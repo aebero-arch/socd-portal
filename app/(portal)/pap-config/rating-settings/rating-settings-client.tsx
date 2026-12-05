@@ -217,7 +217,7 @@ export default function RatingSettingsClient({
   }
 
   return (
-    <div className="space-y-5 pb-24">
+    <div className="space-y-5">
       {locked && (
         <div role="status" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
           <Lock size={14} className="mt-0.5 shrink-0" />

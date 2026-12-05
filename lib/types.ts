@@ -91,10 +91,29 @@ export type ActivityType = "monthly" | "quarterly" | "one-time";
 export const FA_CATEGORIES = ["Household", "Agri", "Establishment", "Censuses", "CBMS"] as const;
 export type FaCategory = (typeof FA_CATEGORIES)[number];
 
+/** A Field Awards Household deliverable is the round's Narrative Report or its Data Files. */
+export const FA_OUTPUTS = [
+  { id: "NR", label: "Narrative Report" },
+  { id: "DF", label: "Data Files" },
+] as const;
+export type FaOutput = (typeof FA_OUTPUTS)[number]["id"];
+
+/** "NR" / "DF" from NR, DF, Narrative Report or Data Files (any case); null if none matches. */
+export function matchFaOutput(value: string | null | undefined): FaOutput | null {
+  const wanted = (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  if (wanted === "nr" || wanted === "narrative report") return "NR";
+  if (wanted === "df" || wanted === "data files" || wanted === "data file") return "DF";
+  return null;
+}
+
 export type RatingType = {
   rate_ipcr: boolean;
   rate_field_awards: boolean;
   fa_category: FaCategory | null;
+  /** Household only: which output of its round this deliverable is. */
+  fa_output: FaOutput | null;
+  /** Listed for monitoring only (e.g. a training): never rated, by choice. */
+  monitoring_only: boolean;
 };
 
 /** The category with the same name, ignoring case and spaces; null if none matches. */
@@ -106,7 +125,38 @@ export function matchFaCategory(value: string | null | undefined): FaCategory | 
 /** Why a rating type can't be saved, or null when it can. */
 export function ratingTypeProblem(t: Partial<RatingType>): string | null {
   if (t.rate_field_awards && !t.fa_category) return "Choose a Field Awards category.";
+  if (t.rate_field_awards && t.fa_category === "Household" && !t.fa_output) {
+    return "Choose whether this Household deliverable is the Narrative Report or the Data Files.";
+  }
   return null;
+}
+
+/** An activity with no rating type and not marked monitoring only: RSSO still has to choose. */
+export function ratingTypeUnset(t: Partial<RatingType>): boolean {
+  return !t.rate_ipcr && !t.rate_field_awards && !t.monitoring_only;
+}
+
+// ── Field Awards rounds ──────────────────────────────────────────────────────
+export const SURVEY_DOMAINS = ["Provincial", "Regional", "National"] as const;
+export type SurveyDomain = (typeof SURVEY_DOMAINS)[number];
+
+/** A Household round: one PAP + period with a tagged Narrative Report and/or Data Files. */
+export type RatingRound = {
+  pap_id: string;
+  pap_name: string;
+  /** A month name, Q1–Q4, or "one-time". */
+  period: string;
+  weight: number | null;
+  domain: SurveyDomain | null;
+  nr: { id: string; output_deliverable: string; deadline: string | null } | null;
+  df: { id: string; output_deliverable: string; deadline: string | null } | null;
+};
+
+export type RatingRoundsInfo = { year: number; rounds: RatingRound[]; locked: boolean };
+
+/** "January", "Q1", "One-time". */
+export function periodLabel(period: string): string {
+  return period === "one-time" ? "One-time" : period;
 }
 
 export type PapActivity = {
@@ -127,6 +177,8 @@ export type PapActivity = {
   rate_ipcr: boolean;
   rate_field_awards: boolean;
   fa_category: FaCategory | null;
+  fa_output: FaOutput | null;
+  monitoring_only: boolean;
   created_at: string;
 };
 
