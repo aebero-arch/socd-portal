@@ -343,6 +343,24 @@ def init_db():
                     PRIMARY KEY (pap_id, office, period)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
             """))
+            # Change history: one row per changed field, for tracing who changed what.
+            # office NULL = a change to the PAP itself (e.g. a due date), seen in every province.
+            db.execute(text("""
+                CREATE TABLE IF NOT EXISTS pap_changes (
+                    id          BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                    at          TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    pap_id      CHAR(36)     NOT NULL,
+                    office      VARCHAR(64)  NULL,
+                    activity_id CHAR(36)     NULL,
+                    subject     VARCHAR(500) NULL,
+                    field       VARCHAR(64)  NOT NULL,
+                    old_value   VARCHAR(500) NULL,
+                    new_value   VARCHAR(500) NULL,
+                    actor_id    CHAR(36)     NULL,
+                    actor_name  VARCHAR(200) NULL,
+                    INDEX idx_pap_changes (pap_id, at)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+            """))
             # One row per PAP year whose ratings RSSO has released to PSO accounts.
             # No row (or released = FALSE) means PSO accounts don't see that year's ratings.
             db.execute(text("""
@@ -474,6 +492,7 @@ def init_db():
             # Housekeeping: drop expired token revocations and audit entries older than 2 years.
             db.execute(text("DELETE FROM revoked_tokens WHERE expires_at < UTC_TIMESTAMP()"))
             db.execute(text("DELETE FROM audit_log WHERE at < (UTC_TIMESTAMP() - INTERVAL 730 DAY)"))
+            db.execute(text("DELETE FROM pap_changes WHERE at < (UTC_TIMESTAMP() - INTERVAL 1095 DAY)"))
             db.commit()
 
             # PAPs created before years existed belong to the year they were created.
@@ -2151,8 +2170,25 @@ def patch_activity_template(id: str, body: ActivityPatch, request: Request, user
     if not fields:
         raise HTTPException(status_code=400, detail="No fields to update")
     set_clause = ", ".join(f"{k} = :{k}" for k in fields)
+    before = db.execute(text("SELECT * FROM pap_monitoring WHERE id = :id"), {"id": id}).fetchone()
     fields["id"] = id
     try:
+        if before:
+            def rating_words(r):
+                if r.get("monitoring_only"):
+                    return "Monitoring only"
+                parts = (["IPCR"] if r.get("rate_ipcr") else []) + (
+                    [" · ".join(x for x in ("Field Awards", r.get("fa_category"), r.get("fa_output")) if x)]
+                    if r.get("rate_field_awards") else [])
+                return " + ".join(parts) or "Not set"
+            old = dict(before._mapping)
+            new = {**old, **{k: v for k, v in fields.items() if k != "id"}}
+            changes = [(k, old.get(k), new.get(k)) for k in
+                       ("output_deliverable", "start_date", "deadline", "activity_type", "month", "quarter", "response_rate_fillable")
+                       if k in fields]
+            if any(k in fields for k in ("rate_ipcr", "rate_field_awards", "fa_category", "fa_output", "monitoring_only")):
+                changes.append(("rating_type", rating_words(old), rating_words(new)))
+            _log_changes(db, user, before.pap_id, None, changes, activity_id=id, subject=before.output_deliverable)
         result = db.execute(text(f"UPDATE pap_monitoring SET {set_clause} WHERE id = :id"), fields)
         db.commit()
         if result.rowcount == 0:
@@ -2373,9 +2409,22 @@ def upsert_submission(
 
     try:
         existing = db.execute(
-            text("SELECT id FROM pap_submissions WHERE pap_monitoring_id = :aid AND office = :office"),
+            text("SELECT * FROM pap_submissions WHERE pap_monitoring_id = :aid AND office = :office"),
             {"aid": activity_id, "office": office}
         ).fetchone()
+        info = db.execute(text("SELECT pap_id, output_deliverable FROM pap_monitoring WHERE id = :id"),
+                          {"id": activity_id}).fetchone()
+        changes = []
+        for k, v in fields.items():
+            old = getattr(existing, k, None) if existing else None
+            if k == "nr_topics":
+                if (old or None) != (v or None):
+                    changes.append((k, _topics_text(old, settings), _topics_text(v, settings)))
+            elif k in ("response_rate", "df_error_pct"):
+                changes.append((k, None if old is None else float(old), None if v is None else float(v)))
+            else:
+                changes.append((k, old, v))
+        _log_changes(db, user, info.pap_id, office, changes, activity_id=activity_id, subject=info.output_deliverable)
 
         if existing:
             if fields:
@@ -2551,10 +2600,9 @@ def set_pap_focal_persons(
     if regional and user.portal_role not in ("SuperAdmin", "RSSO"):
         raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can set the regional focal persons.")
     if user.portal_role == "PSO":
-        if not _is_office_head(user):
-            raise HTTPException(status_code=403, detail="Only the head of the office, RSSO or SuperAdmin can set focal persons.")
+        # Any PSO account may set its own province's focal persons; changes go in the history.
         if user.office != office:
-            raise HTTPException(status_code=403, detail="Heads of office can only set focal persons for their own province.")
+            raise HTTPException(status_code=403, detail="PSO accounts can only set focal persons for their own province.")
     elif user.portal_role not in ("SuperAdmin", "RSSO"):
         raise HTTPException(status_code=403, detail="Permission denied.")
     if not db.execute(text("SELECT id FROM paps WHERE id = :id"), {"id": pap_id}).fetchone():
@@ -2577,6 +2625,15 @@ def set_pap_focal_persons(
                 raise HTTPException(status_code=400, detail=f"{label} must be a staff member of {office}.")
 
     try:
+        before = db.execute(text(FOCAL_SELECT + " WHERE fp.pap_id = :pap_id AND fp.office = :office"),
+                            {"pap_id": pap_id, "office": office}).fetchone()
+        names = {r.id: r.name for r in db.execute(
+            text("SELECT id, name FROM personnel WHERE id IN (:a, :b)"),
+            {"a": focal_id or "-", "b": alternate_id or "-"}).fetchall()}
+        _log_changes(db, user, pap_id, None if regional else office, [
+            ("focal", before.focal_name if before else None, names.get(focal_id)),
+            ("alternate", before.alternate_name if before else None, names.get(alternate_id)),
+        ], subject="Regional focal persons" if regional else f"Focal persons · {office}")
         if not focal_id and not alternate_id:
             db.execute(
                 text("DELETE FROM pap_focal_persons WHERE pap_id = :pap_id AND office = :office"),
@@ -2776,6 +2833,82 @@ def save_rating_rounds(year: int, body: RoundsUpdate, request: Request, user=Dep
 # PAP, province and period (PSO for their province, RSSO, SuperAdmin — per the
 # year's permissions grid, "workload" row).
 # ─────────────────────────────────────────────
+# ─────────────────────────────────────────────
+# Change history (who changed what, from what to what, when)
+# ─────────────────────────────────────────────
+CHANGE_LABELS = {
+    "actual_start": "Actual start date", "actual_submission": "Actual end date",
+    "pso_remarks": "PSO remarks", "rsso_remarks": "RSSO remarks", "response_rate": "Response rate (%)",
+    "nr_topics": "Topics covered", "df_error_pct": "Error rate (%)", "df_error_count": "Samples with errors",
+    "extension_date": "Approved extension", "workload": "Workload", "responded": "Responded",
+    "focal": "Focal person", "alternate": "Alternate focal person",
+    "output_deliverable": "Deliverable name", "start_date": "Due start date", "deadline": "Due end date",
+    "activity_type": "Frequency", "month": "Month", "quarter": "Quarter",
+    "response_rate_fillable": "Needs response rate", "rating_type": "Rated for",
+}
+
+def _change_text(value) -> Optional[str]:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()[:10]
+    if isinstance(value, float):
+        return f"{value:g}"
+    return str(value)[:500]
+
+def _topics_text(value, settings) -> str:
+    """nr_topics as words: null means every topic (the default)."""
+    names = settings["household"]["nr_topics"] if settings else []
+    if value is None:
+        return "all topics (default)"
+    try:
+        idx = [i for i in json.loads(value) if isinstance(i, int)]
+    except (ValueError, TypeError):
+        return str(value)
+    picked = [names[i] for i in idx if 0 <= i < len(names)]
+    return f"{len(picked)} of {len(names)}" + (f": {'; '.join(picked)}" if picked else "")
+
+def _log_changes(db, user, pap_id: str, office: Optional[str], changes: list,
+                 activity_id: Optional[str] = None, subject: Optional[str] = None) -> None:
+    """Adds one history row per (field, old, new) whose value really changed. Runs in
+    the caller's transaction, so it is saved (or not) with the change itself."""
+    for field, old, new in changes:
+        o, n = _change_text(old), _change_text(new)
+        if o == n:
+            continue
+        db.execute(text("""
+            INSERT INTO pap_changes (at, pap_id, office, activity_id, subject, field, old_value, new_value, actor_id, actor_name)
+            VALUES (:at, :pap_id, :office, :aid, :subject, :field, :old, :new, :actor_id, :actor_name)
+        """), {
+            "at": datetime.utcnow().replace(microsecond=0), "pap_id": pap_id, "office": office,
+            "aid": activity_id, "subject": (subject or None) and subject[:500],
+            "field": CHANGE_LABELS.get(field, field)[:64], "old": o, "new": n,
+            "actor_id": getattr(user, "id", None), "actor_name": getattr(user, "name", None),
+        })
+
+@app.get("/api/paps/{pap_id}/changes")
+def get_pap_changes(pap_id: str, office: Optional[str] = None, limit: int = 300,
+                    user=Depends(verify_session), db: Session = Depends(get_db)):
+    """A PAP's change history, newest first: one province's changes plus changes to the
+    PAP itself. PSO accounts see their own province only."""
+    if not db.execute(text("SELECT 1 FROM paps WHERE id = :id"), {"id": pap_id}).fetchone():
+        raise HTTPException(status_code=404, detail="PAP not found")
+    if user.portal_role == "PSO":
+        office = user.office
+    elif user.portal_role not in ("RSSO", "SuperAdmin"):
+        raise HTTPException(status_code=403, detail="Not allowed.")
+    limit = max(1, min(int(limit), 1000))
+    q = "SELECT id, at, office, activity_id, subject, field, old_value, new_value, actor_name FROM pap_changes WHERE pap_id = :p"
+    params = {"p": pap_id, "limit": limit}
+    if office:
+        q += " AND (office = :o OR office IS NULL)"
+        params["o"] = office
+    q += " ORDER BY at DESC, id DESC LIMIT :limit"
+    rows = db.execute(text(q), params).fetchall()
+    return [{**dict(r._mapping), "at": r.at.isoformat() + "Z" if r.at else None} for r in rows]
+
 def _pap_periods(db, pap_id: str) -> list:
     """The periods a PAP's activities fall in, in calendar order."""
     rows = db.execute(text("SELECT DISTINCT activity_type, quarter, month FROM pap_monitoring WHERE pap_id = :p"),
@@ -2888,6 +3021,13 @@ def save_pap_workload(pap_id: str, office: str, body: WorkloadUpdate, request: R
             label = "the one-time round" if r.period == "one-time" else r.period
             raise HTTPException(status_code=400, detail=f"{label}: samples responded ({r.responded}) can't be more than the workload ({w}).")
     try:
+        for r in body.rows:
+            old = existing.get(r.period)
+            label = "Same every period" if r.period == "all" else ("One-time" if r.period == "one-time" else r.period)
+            _log_changes(db, user, pap_id, office, [
+                ("workload", old.workload if old else None, r.workload),
+                ("responded", old.responded if old else None, r.responded),
+            ], subject=f"Workload · {label}")
         for r in body.rows:
             params = {"p": pap_id, "o": office, "period": r.period, "w": r.workload, "r": r.responded, "by": user.id}
             if r.workload is None and r.responded is None:

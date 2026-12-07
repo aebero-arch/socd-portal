@@ -118,13 +118,21 @@ A PSO account whose position starts with **Chief Statistical Specialist** or
 Specialist)") heads its office. A head:
 - sees their province's ratings (PAP Monitoring points and PAP Ratings) before RSSO
   releases the year to PSO staff;
-- is the only PSO account that sets their province's focal persons;
 - edits their province's inputs where the **Head of office** column of Who edits
   what is on, even if PSO is off (defaults: actual dates, error rates, workload);
 - adds and edits their own office's PSO staff in the Personnel Directory (RSSO
   keeps portal roles, passwords, deleting and importing).
 Positions are chosen from a searchable list of PSO positions (other titles can be
 typed). The **Leave Schedule** is for SOCD and SuperAdmin only.
+
+### Change history
+
+Each province tab on a PAP has a **History** button: who changed what, from what to
+what, and when (Manila time). It records actual dates, remarks, response rates,
+topics, error rates, extensions, workload and responded, focal persons (any PSO
+account may set its own province's), and RSSO's changes to deliverables, due dates
+and rating types (shown in every province). PSO accounts see their own province's
+history; RSSO sees any. Kept for three years.
 
 ### PAP Ratings page
 

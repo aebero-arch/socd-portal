@@ -85,8 +85,8 @@ export default function PapDetailClient({
   const onProvince = activeTab !== ALL_TAB;
   const current = focal.find((f) => f.office === activeTab);
   // RSSO can set any province's focal persons; PSO only their own.
-  // Provincial focal persons: RSSO, or the head of that province's office.
-  const canSetFocal = isRSSO || (isPSO && isHead && userOffice === activeTab);
+  // Provincial focal persons: RSSO, or any PSO account of that province (changes are in the history).
+  const canSetFocal = isRSSO || (isPSO && userOffice === activeTab);
 
   return (
     <div className="flex flex-col gap-4">

@@ -274,3 +274,32 @@ export async function upsertSubmission(
     return { success: false, error: err.message };
   }
 }
+
+/** One changed field in a PAP's change history. */
+export type PapChange = {
+  id: number;
+  /** ISO time (UTC). */
+  at: string;
+  /** Province, or null for a change to the PAP itself (seen in every province). */
+  office: string | null;
+  activity_id: string | null;
+  subject: string | null;
+  field: string;
+  old_value: string | null;
+  new_value: string | null;
+  actor_name: string | null;
+};
+
+/** A PAP's change history for one province (PSO accounts always get their own). */
+export async function getPapChanges(papId: string, office?: string): Promise<{ data: PapChange[] | null; error?: string }> {
+  try {
+    const headers = await getAuthHeaders();
+    const q = office ? `?office=${encodeURIComponent(office)}` : "";
+    const res = await fetch(`${backendUrl}/api/paps/${papId}/changes${q}`, { headers, cache: "no-store" });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) return { data: null, error: body?.detail || "The history couldn't be loaded." };
+    return { data: body };
+  } catch {
+    return { data: null, error: "The history couldn't be loaded." };
+  }
+}

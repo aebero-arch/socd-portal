@@ -12,6 +12,7 @@ import { upsertSubmission, getActivities, getSubmissions } from "@/lib/monitorin
 import ResponseRateCalculator from "./response-rate-calculator";
 import WorkloadPanel, { workloadRate } from "./workload-panel";
 import { FaBreakdownDialog, FaPointsCell } from "./fa-score";
+import ChangeHistoryButton from "./change-history";
 import { Dialog, DialogActions, FormError } from "@/components/dialog";
 import { RatingTypeBadges } from "@/components/rating-type";
 import { useSaveStatus } from "@/lib/form-status";
@@ -685,6 +686,7 @@ export default function ProvinceTab({
           <RefreshCw size={12} className={isPending ? "animate-spin" : ""} />
           Refresh
         </button>
+        <ChangeHistoryButton papId={pap.id} office={office} />
         {showRatings && isRSSO && (
           <button
             type="button"
