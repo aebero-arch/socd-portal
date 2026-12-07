@@ -2909,6 +2909,84 @@ def get_pap_changes(pap_id: str, office: Optional[str] = None, limit: int = 300,
     rows = db.execute(text(q), params).fetchall()
     return [{**dict(r._mapping), "at": r.at.isoformat() + "Z" if r.at else None} for r in rows]
 
+# ─────────────────────────────────────────────
+# Notifications (in the portal; email digests later use the same data)
+# ─────────────────────────────────────────────
+DUE_SOON_DAYS = 7
+
+def _open_deliverables(db, pairs, today) -> list:
+    """Unsubmitted deliverables of the given (pap_id, office) pairs that are overdue or
+    due within DUE_SOON_DAYS. The due date is the approved extension if there is one."""
+    if not pairs:
+        return []
+    pap_ids = list({p for p, _ in pairs})
+    acts = db.execute(text("""
+        SELECT pm.id, pm.pap_id, pm.output_deliverable, pm.deadline, p.name AS pap_name
+        FROM pap_monitoring pm JOIN paps p ON p.id = pm.pap_id
+        WHERE pm.pap_id IN :ids AND pm.deadline IS NOT NULL
+    """).bindparams(bindparam("ids", expanding=True)), {"ids": pap_ids}).fetchall()
+    if not acts:
+        return []
+    subs = {
+        (r.pap_monitoring_id, r.office): r
+        for r in db.execute(text("""
+            SELECT pap_monitoring_id, office, actual_submission, extension_date FROM pap_submissions
+            WHERE pap_monitoring_id IN :ids
+        """).bindparams(bindparam("ids", expanding=True)), {"ids": [a.id for a in acts]}).fetchall()
+    }
+    wanted = set(pairs)
+    out = []
+    for a in acts:
+        for office in [o for p, o in wanted if p == a.pap_id]:
+            sub = subs.get((a.id, office))
+            if sub and sub.actual_submission:
+                continue
+            due = _to_date(sub.extension_date) if sub and sub.extension_date else _to_date(a.deadline)
+            days = (due - today).days
+            if days < 0 or days <= DUE_SOON_DAYS:
+                out.append({
+                    "activity_id": a.id, "pap_id": a.pap_id, "pap_name": a.pap_name, "office": office,
+                    "output_deliverable": a.output_deliverable, "due": due.isoformat(),
+                    "extended": bool(sub and sub.extension_date),
+                    "state": "overdue" if days < 0 else "due_soon", "days": days,
+                })
+    out.sort(key=lambda x: (x["days"], x["pap_name"] or "", x["output_deliverable"] or ""))
+    return out
+
+@app.get("/api/notifications")
+def get_notifications(user=Depends(verify_session), db: Session = Depends(get_db)):
+    """What needs action for the signed-in person:
+    - mine: deliverables of the PAPs they handle (focal or alternate) for their province,
+      overdue or due within a week and not yet submitted;
+    - office (heads of PSO offices): the same for every PAP of their province, with counts per PAP."""
+    today = _manila_today()
+    year = today.year
+    mine = []
+    rows = db.execute(text("""
+        SELECT fp.pap_id, fp.office FROM pap_focal_persons fp JOIN paps p ON p.id = fp.pap_id
+        WHERE p.year = :y AND fp.office <> :regional AND (fp.focal_id = :me OR fp.alternate_id = :me)
+    """), {"y": year, "regional": REGIONAL_FOCAL, "me": user.id}).fetchall()
+    if rows:
+        mine = _open_deliverables(db, [(r.pap_id, r.office) for r in rows], today)
+    office = None
+    if _is_office_head(user) and user.office in PSO_OFFICES:
+        paps = db.execute(text("SELECT id FROM paps WHERE year = :y"), {"y": year}).fetchall()
+        items = _open_deliverables(db, [(p.id, user.office) for p in paps], today)
+        by_pap = {}
+        for it in items:
+            e = by_pap.setdefault(it["pap_id"], {"pap_id": it["pap_id"], "pap_name": it["pap_name"], "overdue": 0, "due_soon": 0})
+            e[it["state"]] += 1
+        office = {
+            "office": user.office,
+            "overdue": sum(1 for i in items if i["state"] == "overdue"),
+            "due_soon": sum(1 for i in items if i["state"] == "due_soon"),
+            "by_pap": sorted(by_pap.values(), key=lambda e: (-e["overdue"], -e["due_soon"], (e["pap_name"] or "").lower())),
+            "items": items,
+        }
+    count = len({(i["activity_id"], i["office"]) for i in mine} | (
+        {(i["activity_id"], i["office"]) for i in office["items"]} if office else set()))
+    return {"today": today.isoformat(), "due_soon_days": DUE_SOON_DAYS, "mine": mine, "office": office, "count": count}
+
 def _pap_periods(db, pap_id: str) -> list:
     """The periods a PAP's activities fall in, in calendar order."""
     rows = db.execute(text("SELECT DISTINCT activity_type, quarter, month FROM pap_monitoring WHERE pap_id = :p"),

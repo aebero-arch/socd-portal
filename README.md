@@ -125,6 +125,16 @@ Specialist)") heads its office. A head:
 Positions are chosen from a searchable list of PSO positions (other titles can be
 typed). The **Leave Schedule** is for SOCD and SuperAdmin only.
 
+### Notifications
+
+A bell in the top bar counts deliverables that need action: not yet submitted and
+**overdue** or **due within 7 days** (an approved extension counts as the due date).
+Its panel lists, for focal persons and alternates, the deliverables of the PAPs
+they handle for their province; and for heads of PSO offices, a summary of every
+PAP in their province (overdue and due-soon counts per PAP). Items link to the PAP
+and disappear once submitted. Worked out live from the current year
+(`GET /api/notifications`); email digests will use the same data later.
+
 ### Change history
 
 Each province tab on a PAP has a **History** button: who changed what, from what to

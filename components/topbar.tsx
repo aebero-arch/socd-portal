@@ -2,10 +2,12 @@ import Link from "next/link";
 import { KeyRound, LogOut } from "lucide-react";
 import { logout } from "@/app/login/actions";
 import { getMe } from "@/lib/me";
+import { getNotifications } from "@/lib/notifications";
+import NotificationBell from "./notification-bell";
 
 // Every portal page is behind sign-in (see app/(portal)/layout.tsx), so there is always a user here.
 export default async function Topbar() {
-  const me = await getMe();
+  const [me, notifications] = await Promise.all([getMe(), getNotifications()]);
   const name = me?.name ?? "";
   const role = me?.portal_role ? `${me.portal_role}${me.office ? ` · ${me.office}` : ""}` : me?.role ?? "";
   const initials = name
@@ -19,6 +21,7 @@ export default async function Topbar() {
   return (
     <header className="h-14 border-b border-border bg-surface/80 backdrop-blur flex items-center justify-end px-6 md:px-8 sticky top-0 z-10">
       <div className="flex items-center gap-3" title={role}>
+        <NotificationBell data={notifications} />
         <div className="w-8 h-8 rounded-full bg-accent text-white flex items-center justify-center text-xs font-medium">
           {initials}
         </div>
