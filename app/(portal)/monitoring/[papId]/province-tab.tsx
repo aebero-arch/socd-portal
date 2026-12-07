@@ -317,7 +317,6 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
             <input
               type="date"
               value={actualStart}
-              max={actualSubmission || undefined}
               disabled={!canEditActualDates}
               onChange={(e) => setActualStart(e.target.value)}
               className={inputCls}
@@ -328,11 +327,16 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
             <input
               type="date"
               value={actualSubmission}
-              min={actualStart || undefined}
               disabled={!canEditActualDates}
               onChange={(e) => {
-                setActualSubmission(e.target.value);
-                if (!actualStart && e.target.value) setActualStart(e.target.value);
+                const end = e.target.value;
+                // The start follows the end while they match (a one-day submission, the
+                // usual case), or when the start would fall after the new end. Any date
+                // works, before or after the due dates; Save checks start ≤ end.
+                if (end && (!actualStart || actualStart === actualSubmission || actualStart > end)) {
+                  setActualStart(end);
+                }
+                setActualSubmission(end);
               }}
               className={inputCls}
             />
