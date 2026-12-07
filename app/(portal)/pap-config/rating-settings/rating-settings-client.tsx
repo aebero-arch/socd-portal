@@ -419,6 +419,21 @@ export default function RatingSettingsClient({
           </div>
         </Field>
 
+        <Field
+          label="DF errors are entered as"
+          hint="Applies to every Household Data Files deliverable this year."
+        >
+          <select
+            className={inputCls}
+            value={h.error_entry}
+            disabled={disabled}
+            onChange={(e) => setHousehold({ error_entry: e.target.value as "percent" | "count" })}
+          >
+            <option value="percent">A percentage: % of samples with errors</option>
+            <option value="count">A count: number of samples with errors (the portal divides by the workload)</option>
+          </select>
+        </Field>
+
         <Field label="DF quality: households with errors → points" hint="Upper limits are inclusive: 5.0% falls in the 'up to 5%' band.">
           <div className="space-y-1.5">
             {h.error_bands.map((b, i) => (
@@ -474,18 +489,6 @@ export default function RatingSettingsClient({
               <span className="text-ink-400">points</span>
             </div>
           </div>
-        </Field>
-
-        <Field label="How error rates are entered">
-          <select
-            className={inputCls}
-            value={h.error_entry}
-            disabled={disabled}
-            onChange={(e) => setHousehold({ error_entry: e.target.value as "percent" | "count" })}
-          >
-            <option value="percent">As a percentage of households</option>
-            <option value="count">As the number of households with errors (the portal divides by samples responded)</option>
-          </select>
         </Field>
 
         <Field label="Province classes" hint="Provincial ratings are multiplied by the province's class weight (PCW).">

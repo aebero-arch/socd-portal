@@ -149,7 +149,10 @@ export type RatingRound = {
   df: { id: string; output_deliverable: string; deadline: string | null } | null;
 };
 
-export type RatingRoundsInfo = { year: number; rounds: RatingRound[]; locked: boolean };
+/** A PAP with Household rounds and its share of the province's Household rating (all add up to 100). */
+export type FaPapWeight = { pap_id: string; pap_name: string; weight: number | null };
+
+export type RatingRoundsInfo = { year: number; rounds: RatingRound[]; paps: FaPapWeight[]; locked: boolean };
 
 // ── Workload ─────────────────────────────────────────────────────────────────
 /** Per PAP: whether workload is tracked, whether it is the same every period, and

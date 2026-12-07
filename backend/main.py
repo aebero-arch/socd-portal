@@ -382,6 +382,9 @@ def init_db():
                 ("paps", "workload_enabled", "ALTER TABLE paps ADD COLUMN workload_enabled BOOLEAN NOT NULL DEFAULT FALSE"),
                 ("paps", "workload_uniform", "ALTER TABLE paps ADD COLUMN workload_uniform BOOLEAN NOT NULL DEFAULT TRUE"),
                 ("paps", "sample_label",     "ALTER TABLE paps ADD COLUMN sample_label VARCHAR(40) NULL"),
+                # The PAP's share of its province's Field Awards Household rating (the year's
+                # PAP weights add up to 100). Rounds within a PAP count equally.
+                ("paps", "fa_weight",        "ALTER TABLE paps ADD COLUMN fa_weight DECIMAL(6,2) NULL"),
                 # Field Awards score inputs per province (step 7):
                 # NR topics covered, as a JSON list of topic positions in Rating Settings.
                 ("pap_submissions", "nr_topics",      "ALTER TABLE pap_submissions ADD COLUMN nr_topics VARCHAR(100) NULL"),
@@ -991,6 +994,13 @@ class RoundUpdate(BaseModel):
 
 class RoundsUpdate(BaseModel):
     rounds: List[RoundUpdate] = Field(max_length=2000)
+
+class PapWeight(BaseModel):
+    pap_id: str = Field(max_length=36)
+    weight: Optional[float] = Field(default=None, ge=0, le=100)
+
+class PapWeightsUpdate(BaseModel):
+    paps: List[PapWeight] = Field(max_length=1000)
 
 class PapWorkloadSetting(BaseModel):
     pap_id: str = Field(max_length=36)
@@ -2373,12 +2383,13 @@ def copy_paps_to_year(body: PapCopyYear, request: Request, user=Depends(verify_s
                 continue
             new_pap_id = str(uuid.uuid4())
             db.execute(
-                text("INSERT INTO paps (id, name, service, year, workload_enabled, workload_uniform, sample_label) "
-                     "VALUES (:id, :name, :service, :year, :we, :wu, :sl)"),
+                text("INSERT INTO paps (id, name, service, year, workload_enabled, workload_uniform, sample_label, fa_weight) "
+                     "VALUES (:id, :name, :service, :year, :we, :wu, :sl, :fw)"),
                 {"id": new_pap_id, "name": pap.name, "service": pap.service, "year": to_year,
                  "we": bool(getattr(pap, "workload_enabled", False)),
                  "wu": bool(getattr(pap, "workload_uniform", True)),
-                 "sl": getattr(pap, "sample_label", None)},
+                 "sl": getattr(pap, "sample_label", None),
+                 "fw": getattr(pap, "fa_weight", None)},
             )
             acts = db.execute(
                 text("SELECT * FROM pap_monitoring WHERE pap_id = :pid ORDER BY sort_order, deadline"), {"pid": pap.id}
@@ -2617,11 +2628,47 @@ def _year_rounds(db, year: int) -> list:
     order = {p: i for i, p in enumerate(PERIOD_ORDER)}
     return sorted(rounds.values(), key=lambda r: ((r["pap_name"] or "").lower(), order.get(r["period"], 99)))
 
+def _year_pap_weights(db, year: int, rounds: list) -> list:
+    """Each PAP that has Household rounds, with its weight (share of the 100)."""
+    ids = list(dict.fromkeys(r["pap_id"] for r in rounds))
+    if not ids:
+        return []
+    rows = {
+        r.id: r for r in db.execute(text("SELECT id, name, fa_weight FROM paps WHERE year = :y"), {"y": year}).fetchall()
+    }
+    return [
+        {"pap_id": i, "pap_name": rows[i].name,
+         "weight": float(rows[i].fa_weight) if rows[i].fa_weight is not None else None}
+        for i in ids if i in rows
+    ]
+
 @app.get("/api/rating-rounds/{year}")
 def get_rating_rounds(year: int, user=Depends(verify_session), db: Session = Depends(get_db)):
     year = _clean_year(year)
     rounds = _year_rounds(db, year)
-    return {"year": year, "rounds": rounds, "locked": _year_locked(db, year)}
+    return {"year": year, "rounds": rounds, "paps": _year_pap_weights(db, year, rounds),
+            "locked": _year_locked(db, year)}
+
+@app.put("/api/rating-pap-weights/{year}")
+def save_rating_pap_weights(year: int, body: PapWeightsUpdate, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+    """Save each PAP's share of the Field Awards Household rating (RSSO/SuperAdmin)."""
+    year = _clean_year(year)
+    _refuse_if_locked(db, year)
+    ids = {r.id for r in db.execute(text("SELECT id FROM paps WHERE year = :y"), {"y": year}).fetchall()}
+    try:
+        for p in body.paps:
+            if p.pap_id not in ids:
+                raise HTTPException(status_code=400, detail="Some PAPs are no longer in this year. Reload the page and try again.")
+            db.execute(text("UPDATE paps SET fa_weight = :w WHERE id = :id"), {"w": p.weight, "id": p.pap_id})
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        raise server_error("Error saving the PAP weights", e)
+    audit(db, "rating_pap_weights.saved", actor=user, target=str(year), request=request)
+    return get_rating_rounds(year, user, db)
 
 @app.put("/api/rating-rounds/{year}")
 def save_rating_rounds(year: int, body: RoundsUpdate, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):

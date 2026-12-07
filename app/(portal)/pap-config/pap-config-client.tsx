@@ -9,7 +9,7 @@ import {
   FileSpreadsheet, Upload, Download, UserCheck, Copy,
 } from "lucide-react";
 import type { Pap, PortalRole, ActivityType, PapActivity, FocalAssignment, StaffOption, RatingType } from "@/lib/types";
-import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, matchFaOutput, ratingTypeProblem, fmtDateRange, REGIONAL_FOCAL, SURVEY_DOMAINS } from "@/lib/types";
+import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, matchFaOutput, ratingTypeProblem, fmtDateRange, REGIONAL_FOCAL } from "@/lib/types";
 import type { SurveyDomain } from "@/lib/types";
 import { RatingTypePicker, RatingTypeBadges } from "@/components/rating-type";
 import SortableList from "@/components/sortable-list";
@@ -45,8 +45,6 @@ const TEMPLATE_HEADERS = [
   "Field Awards",
   "Field Awards Category",
   "FA Output",
-  "Round Weight",
-  "Survey Domain",
   "Monitoring Only",
 ];
 
@@ -64,7 +62,7 @@ export function downloadActivityTemplate(options?: { year: number; papNames: str
   ws["!cols"] = [
     ...(forYear ? [{ wch: 40 }] : []),
     { wch: 20 }, { wch: 14 }, { wch: 10 }, { wch: 50 }, { wch: 14 }, { wch: 14 }, { wch: 24 },
-    { wch: 8 }, { wch: 14 }, { wch: 22 }, { wch: 18 }, { wch: 13 }, { wch: 14 }, { wch: 16 },
+    { wch: 8 }, { wch: 14 }, { wch: 22 }, { wch: 18 }, { wch: 16 },
   ];
 
   const instructionHeaders = ["Column / Field", "Required?", "Accepted Values", "Notes / Instructions"];
@@ -112,18 +110,6 @@ export function downloadActivityTemplate(options?: { year: number; papNames: str
       "No",
       "Narrative Report or Data Files (NR or DF also work); blank for no tag",
       "Household only: which output of the round this is. Each PAP has at most one of each per month or quarter.",
-    ],
-    [
-      "Round Weight",
-      "No",
-      "A number, e.g. 7",
-      "The round's weight in the Household rating (PAP + month/quarter). Only on Narrative Report or Data Files rows; both rows of a round must agree. Can also be set later in Rating Settings.",
-    ],
-    [
-      "Survey Domain",
-      "No",
-      SURVEY_DOMAINS.join(", "),
-      "Only Provincial rounds are rated per province. Same rules as Round Weight.",
     ],
     [
       "Monitoring Only",
@@ -1274,8 +1260,6 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
   const rawFa = getVal(["Field Awards", "For Field Awards", "Field Awards Rating", "FA"]);
   const rawCategory = String(getVal(["Field Awards Category", "FA Category", "Category"])).trim();
   const rawOutputTag = String(getVal(["FA Output", "Field Awards Output", "Output Type", "NR/DF"])).trim();
-  const rawWeight = String(getVal(["Round Weight", "Weight"])).trim();
-  const rawDomain = String(getVal(["Survey Domain", "Domain"])).trim();
   const rawMonitoring = getVal(["Monitoring Only", "Monitoring"]);
 
   const parsedDeadline = parseExcelDate(rawDeadline);
@@ -1305,8 +1289,6 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
   const rateFieldAwards = isYes(rawFa) || (!rawFa && !!rawCategory);
   const category = rateFieldAwards ? matchFaCategory(rawCategory) : null;
   const faOutput = category === "Household" ? matchFaOutput(rawOutputTag) : null;
-  const weight = rawWeight === "" ? null : Number(rawWeight);
-  const domain = SURVEY_DOMAINS.find((d) => d.toLowerCase() === rawDomain.toLowerCase()) ?? null;
 
   const errs: string[] = [];
   if (papKeys) {
@@ -1324,9 +1306,6 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
   if (category === "Household" && rawOutputTag && !faOutput) errs.push(`Unknown FA Output "${rawOutputTag}"`);
   if (rawOutputTag && category !== "Household") errs.push("FA Output is only for Field Awards Household");
   if (monitoringOnly && (rateFieldAwards || isYes(rawIpcr))) errs.push("Monitoring Only can't be combined with IPCR or Field Awards");
-  if (weight !== null && (Number.isNaN(weight) || weight < 0 || weight > 100)) errs.push(`Invalid round weight "${rawWeight}"`);
-  if (rawDomain && !domain) errs.push(`Unknown survey domain "${rawDomain}"`);
-  if ((rawWeight || rawDomain) && !faOutput) errs.push("Round Weight and Survey Domain need a Narrative Report or Data Files row");
 
   return {
     pap_name: rawPap,
@@ -1342,8 +1321,9 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
     fa_category: category,
     fa_output: faOutput,
     monitoring_only: monitoringOnly,
-    round_weight: weight !== null && !Number.isNaN(weight) ? weight : null,
-    survey_domain: domain,
+    // Weights are set per PAP in Rating Settings; old Round Weight / Survey Domain columns are ignored.
+    round_weight: null,
+    survey_domain: null,
     isValid: errs.length === 0,
     errors: errs,
   };

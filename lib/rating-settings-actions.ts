@@ -103,3 +103,26 @@ export async function saveRatingRounds(
     return { success: false, error: err.message };
   }
 }
+
+/** Save each PAP's share of the Field Awards Household rating (SuperAdmin/RSSO). */
+export async function saveFaPapWeights(
+  year: number,
+  paps: { pap_id: string; weight: number | null }[]
+): Promise<{ success: boolean; error?: string; data?: RatingRoundsInfo }> {
+  try {
+    const res = await fetch(`${backendUrl}/api/rating-pap-weights/${year}`, {
+      method: "PUT",
+      headers: await headers(),
+      body: JSON.stringify({ paps }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const detail = Array.isArray(data.detail) ? "Each weight must be a number from 0 to 100." : data.detail;
+      return { success: false, error: detail || "Failed to save the PAP weights" };
+    }
+    revalidatePath("/pap-config/rating-settings");
+    return { success: true, data };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}

@@ -103,19 +103,21 @@ On every activity form, **Rated for** offers IPCR, Field Awards (one category) o
 as its round's **Narrative Report** or **Data Files**, or left untagged; each PAP
 has at most one of each per month or quarter (the API refuses a second one).
 
-A **round** is a PAP + period with a tagged NR and/or DF. Each province is rated
-over all of the year's rounds (for the mid-year and year-end reviews), so Rating
-Settings lists the rounds with their **weight** and shows the total against 100.
-Survey domain (the regional side of the PSA matrix) is set aside for now; the API
-still stores it. The import template's FA Output, Round Weight and Monitoring Only
-columns set the same things. Copying a year copies the rounds too.
+A **round** is a PAP + period with a tagged NR and/or DF. Each province's Household
+rating (mid-year and year-end reviews) is the weighted average of its PAP scores:
+Rating Settings → **Household PAP weights** gives each PAP with rounds a **weight**
+(100 in all), and within a PAP every round counts equally. The same section lists
+each PAP's rounds, with amber for a round missing its NR or DF. Survey domain (the
+regional side of the PSA matrix) is set aside for now. The import template's FA
+Output and Monitoring Only columns set the tags. Copying a year copies the weights.
 
 ### Field Awards score inputs
 
 In a province's edit form, a deliverable rated for Field Awards has a **Field
 Awards** box: **topics covered** (checkboxes, from Rating Settings) for a
 Household Narrative Report, the **error rate** (or the number of samples with
-errors, if Rating Settings says so) for Household Data Files, and an **approved
+errors, if Rating Settings says so, divided by the period's workload) for
+Household Data Files, and an **approved
 extension** date, from which days late are counted instead of the due end date.
 Each follows its row of the permissions grid (by default RSSO checks topics and
 approves extensions; PSO and RSSO enter error rates). The table shows them as
