@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { Lock, Plus, Save, Trash2, Check, AlertCircle } from "lucide-react";
 import { useSaveStatus } from "@/lib/form-status";
 import { saveRatingSettings } from "@/lib/rating-settings-actions";
-import { PERMISSION_ROWS, PSO_OFFICES } from "@/lib/types";
+import { FA_CATEGORIES, PERMISSION_ROWS, PSO_OFFICES } from "@/lib/types";
 import type { PortalRole, RatingSettings, RatingSettingsInfo, TimelinessScale } from "@/lib/types";
 
 const inputCls =
@@ -13,6 +13,60 @@ const inputCls =
 const numCls = `${inputCls} w-20 text-right font-mono`;
 const smallBtn =
   "inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border text-xs font-mono text-ink-400 hover:text-accent hover:border-accent/40 transition-colors cursor-pointer disabled:opacity-40";
+
+const TABS = [
+  { id: "general", label: "General" },
+  { id: "household", label: "Household" },
+  { id: "agri", label: "Agri" },
+  { id: "establishment", label: "Establishment" },
+  { id: "censuses", label: "Censuses" },
+  { id: "cbms", label: "CBMS" },
+] as const;
+type TabId = (typeof TABS)[number]["id"];
+
+const OTHER_TABS: { id: TabId; note: string }[] = [
+  { id: "agri", note: "Rules for Agri aren't set up yet." },
+  { id: "establishment", note: "Rules for Establishment aren't set up yet. The workload's response rate is expected to count here." },
+  { id: "censuses", note: "Rules for Censuses aren't set up yet." },
+  {
+    id: "cbms",
+    note: "Rules for CBMS aren't set up yet. Planned: activity types (meeting, forum, presentation) with a date of conduct, and a narrative report due a set number of working days later, skipping the holidays under General.",
+  },
+];
+
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/** Household carries the whole overall rating until other categories have rules. */
+const DEFAULT_CATEGORY_WEIGHTS: Record<string, number> = { Household: 100, Agri: 0, Establishment: 0, Censuses: 0, CBMS: 0 };
+
+function TabBar({ tab, onChange }: { tab: TabId; onChange: (t: TabId) => void }) {
+  return (
+    <div role="tablist" aria-label="Rating settings" className="flex flex-wrap gap-1 border-b border-border">
+      {TABS.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          role="tab"
+          aria-selected={tab === t.id}
+          onClick={() => {
+            onChange(t.id);
+            const url = new URL(window.location.href);
+            url.searchParams.set("tab", t.id);
+            window.history.replaceState(null, "", url.toString());
+          }}
+          className={`-mb-px px-4 py-2 text-sm border-b-2 transition-colors cursor-pointer ${
+            tab === t.id ? "border-accent text-accent font-medium" : "border-transparent text-ink-400 hover:text-ink"
+          }`}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function Section({ title, lead, children }: { title: string; lead?: string; children: ReactNode }) {
   return (
@@ -165,16 +219,31 @@ function problems(s: RatingSettings): string[] {
     out.push("Choose a class for each province.");
   }
   if (Number.isNaN(s.general.decimals)) out.push("Set the number of decimal places.");
+  const cw = { ...DEFAULT_CATEGORY_WEIGHTS, ...(s.general.category_weights ?? {}) };
+  const cwVals = FA_CATEGORIES.map((c) => cw[c] ?? 0);
+  if (nums(cwVals) || Math.abs(cwVals.reduce((a, b) => a + b, 0) - 100) > 0.001) {
+    out.push("The category weights must add up to 100.");
+  }
+  if (s.general.extension_cap != null && Number.isNaN(s.general.extension_cap)) out.push("Set the extension cap points.");
   return out;
 }
 
 export default function RatingSettingsClient({
   info,
   userRole,
+  generalExtra,
+  householdExtra,
+  initialTab,
 }: {
   info: RatingSettingsInfo;
+  /** From ?tab= in the address. */
+  initialTab?: string;
   userRole: PortalRole | null;
+  /** Sections with their own Save buttons, shown under the General and Household tabs. */
+  generalExtra?: ReactNode;
+  householdExtra?: ReactNode;
 }) {
+  const [tab, setTab] = useState<TabId>(TABS.some((x) => x.id === initialTab) ? (initialTab as TabId) : "general");
   const [settings, setSettings] = useState<RatingSettings>(info.settings);
   const [saved, setSaved] = useState(info.saved);
   // The permissions as last saved: RSSO may turn a switch off, but only SuperAdmin
@@ -197,6 +266,8 @@ export default function RatingSettingsClient({
     setSettings((s) => ({ ...s, household: { ...s.household, ...patch } }));
 
   const weightTotal = h.weights.tnr + h.weights.qlnr + h.weights.tdf + h.weights.qldf;
+  const categoryWeights = { ...DEFAULT_CATEGORY_WEIGHTS, ...(g.category_weights ?? {}) };
+  const categoryTotal = FA_CATEGORIES.reduce((sum, c) => sum + (categoryWeights[c] ?? 0), 0);
   const found = problems(settings);
 
   async function save() {
@@ -243,7 +314,10 @@ export default function RatingSettingsClient({
         </div>
       )}
 
-      <Section title="General" lead="Applies to every rating in this year.">
+      <TabBar tab={tab} onChange={setTab} />
+
+      <div className={tab === "general" ? "space-y-5" : "hidden"}>
+      <Section title="General" lead="Applies to every category in this year.">
         <Field
           label="Holidays"
           hint="For deadlines counted in working days, such as a CBMS narrative report due 15 working days after the date of conduct (coming with the CBMS rules). Household surveys have set deadlines and count days late in calendar days."
@@ -325,7 +399,228 @@ export default function RatingSettingsClient({
             </label>
           </Field>
         </div>
+
+        <Field
+          label="Overall Field Awards rating: category weights (%)"
+          hint={`Each province's overall rating = the weighted average of its category ratings. Categories without a rating yet are left out. Total: ${Number.isNaN(categoryTotal) ? "—" : categoryTotal} (must be 100)`}
+        >
+          <div className="flex flex-wrap gap-4 text-sm">
+            {FA_CATEGORIES.map((c) => (
+              <label key={c} className="inline-flex items-center gap-2">
+                <span className="text-ink-700">{c}</span>
+                <Num
+                  label={`${c} weight`}
+                  value={g.category_weights?.[c] ?? 0}
+                  min={0}
+                  max={100}
+                  disabled={disabled}
+                  onChange={(v) => setGeneral({ category_weights: { ...categoryWeights, [c]: v } })}
+                />
+              </label>
+            ))}
+          </div>
+        </Field>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Field label="Mid-year review covers" hint="Monthly and quarterly rounds up to the end of this month, and one-time deliverables due by then. Year-end covers the whole year.">
+            <select
+              className={inputCls}
+              value={g.midyear_end_month ?? 6}
+              disabled={disabled}
+              onChange={(e) => setGeneral({ midyear_end_month: Number(e.target.value) })}
+            >
+              {MONTH_NAMES.slice(0, 11).map((m, i) => (
+                <option key={m} value={i + 1}>
+                  January to {m}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Rounds still waiting for a score at review time">
+            <select
+              className={inputCls}
+              value={g.unfinished_rounds ?? "leave_out"}
+              disabled={disabled}
+              onChange={(e) => setGeneral({ unfinished_rounds: e.target.value as "leave_out" | "zero" })}
+            >
+              <option value="leave_out">Leave them out of the average</option>
+              <option value="zero">Count the missing parts as 0</option>
+            </select>
+          </Field>
+        </div>
+
+        <Field
+          label="Submissions under an approved extension"
+          hint="Applies when a deliverable is submitted after its original due date but by the extension."
+        >
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={g.extension_cap != null}
+                disabled={disabled}
+                onChange={(e) => setGeneral({ extension_cap: e.target.checked ? 4 : null })}
+              />
+              Cap their timeliness points at
+            </label>
+            <Num
+              label="Extension cap points"
+              value={g.extension_cap ?? 4}
+              min={0}
+              max={5}
+              step={0.5}
+              disabled={disabled || g.extension_cap == null}
+              onChange={(v) => setGeneral({ extension_cap: v })}
+            />
+            <span className="text-ink-400">points (off: full points)</span>
+          </div>
+        </Field>
+
+        <Field
+          label="Province classes"
+          hint="Used only when the PCW switch above is on: provincial ratings are then multiplied by the province's class weight."
+        >
+          <div className="space-y-1.5">
+            {h.classes.map((c, i) => (
+              <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
+                <input
+                  type="text"
+                  aria-label={`Class ${i + 1} code`}
+                  maxLength={4}
+                  className={`${inputCls} w-16 font-mono uppercase`}
+                  value={c.code}
+                  disabled={disabled}
+                  onChange={(e) => setHousehold({ classes: h.classes.map((x, j) => (j === i ? { ...x, code: e.target.value.toUpperCase() } : x)) })}
+                />
+                <input
+                  type="text"
+                  aria-label={`Class ${i + 1} name`}
+                  maxLength={40}
+                  className={`${inputCls} w-40`}
+                  value={c.name}
+                  disabled={disabled}
+                  onChange={(e) => setHousehold({ classes: h.classes.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })}
+                />
+                <span className="text-ink-400">×</span>
+                <Num
+                  label={`Class ${i + 1} multiplier`}
+                  value={c.multiplier}
+                  min={0.5}
+                  max={2}
+                  step={0.01}
+                  disabled={disabled}
+                  onChange={(v) => setHousehold({ classes: h.classes.map((x, j) => (j === i ? { ...x, multiplier: v } : x)) })}
+                />
+                {h.classes.length > 1 && (
+                  <button
+                    type="button"
+                    aria-label={`Remove class ${c.code}`}
+                    disabled={disabled}
+                    onClick={() => setHousehold({ classes: h.classes.filter((_, j) => j !== i) })}
+                    className="p-1 text-ink-400 hover:text-red-500 cursor-pointer disabled:opacity-40"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </div>
+            ))}
+            <button
+              type="button"
+              className={smallBtn}
+              disabled={disabled || h.classes.length >= 10}
+              onClick={() => setHousehold({ classes: [...h.classes, { code: "", name: "", multiplier: 1 }] })}
+            >
+              <Plus size={12} /> Add class
+            </button>
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {PSO_OFFICES.map((office) => (
+              <label key={office} className="flex items-center justify-between gap-2 text-sm rounded-md border border-border/60 px-3 py-1.5">
+                <span className="text-ink-700">{office}</span>
+                <select
+                  className={inputCls}
+                  value={h.province_class[office] ?? ""}
+                  disabled={disabled}
+                  onChange={(e) => setHousehold({ province_class: { ...h.province_class, [office]: e.target.value } })}
+                >
+                  <option value="">—</option>
+                  {h.classes.map((c, i) => (
+                    <option key={i} value={c.code}>
+                      {c.code} ×{c.multiplier}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+        </Field>
+
       </Section>
+
+      <Section
+        title="Who edits what"
+        lead="SuperAdmin can always edit everything. RSSO can turn switches off; only SuperAdmin can give RSSO a permission it doesn't have."
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left font-mono text-[10px] uppercase tracking-wider text-ink-400 border-b border-border">
+                <th className="py-2 pr-3 font-medium">Input</th>
+                <th className="py-2 px-3 font-medium text-center">PSO (own province)</th>
+                <th className="py-2 px-3 font-medium text-center">RSSO</th>
+                <th className="py-2 pl-3 font-medium text-center">SuperAdmin</th>
+              </tr>
+            </thead>
+            <tbody>
+              {PERMISSION_ROWS.map(({ key, label }) => {
+                const perm = settings.permissions[key];
+                const rssoNeedsSuper = !isSuperAdmin && !savedPerms[key]?.rsso;
+                return (
+                  <tr key={key} className="border-b border-border/50 last:border-0">
+                    <td className="py-2 pr-3 text-ink-700">{label}</td>
+                    <td className="py-2 px-3 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`PSO may edit: ${label}`}
+                        checked={perm.pso}
+                        disabled={disabled}
+                        onChange={(e) =>
+                          setSettings((s) => ({
+                            ...s,
+                            permissions: { ...s.permissions, [key]: { ...s.permissions[key], pso: e.target.checked } },
+                          }))
+                        }
+                      />
+                    </td>
+                    <td className="py-2 px-3 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`RSSO may edit: ${label}`}
+                        title={rssoNeedsSuper ? "Only SuperAdmin can give RSSO this permission" : undefined}
+                        checked={perm.rsso}
+                        disabled={disabled || (rssoNeedsSuper && !perm.rsso)}
+                        onChange={(e) =>
+                          setSettings((s) => ({
+                            ...s,
+                            permissions: { ...s.permissions, [key]: { ...s.permissions[key], rsso: e.target.checked } },
+                          }))
+                        }
+                      />
+                    </td>
+                    <td className="py-2 pl-3 text-center text-emerald-600">
+                      <Check size={14} className="inline" aria-label="Always" />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Section>
+      {generalExtra}
+      </div>
+
+      <div className={tab === "household" ? "space-y-5" : "hidden"}>
 
       <Section
         title="Field Awards: Household"
@@ -492,85 +787,6 @@ export default function RatingSettingsClient({
           </div>
         </Field>
 
-        <Field
-          label="Province classes"
-          hint="Used only when the PCW switch under General is on: provincial ratings are then multiplied by the province's class weight."
-        >
-          <div className="space-y-1.5">
-            {h.classes.map((c, i) => (
-              <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
-                <input
-                  type="text"
-                  aria-label={`Class ${i + 1} code`}
-                  maxLength={4}
-                  className={`${inputCls} w-16 font-mono uppercase`}
-                  value={c.code}
-                  disabled={disabled}
-                  onChange={(e) => setHousehold({ classes: h.classes.map((x, j) => (j === i ? { ...x, code: e.target.value.toUpperCase() } : x)) })}
-                />
-                <input
-                  type="text"
-                  aria-label={`Class ${i + 1} name`}
-                  maxLength={40}
-                  className={`${inputCls} w-40`}
-                  value={c.name}
-                  disabled={disabled}
-                  onChange={(e) => setHousehold({ classes: h.classes.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })}
-                />
-                <span className="text-ink-400">×</span>
-                <Num
-                  label={`Class ${i + 1} multiplier`}
-                  value={c.multiplier}
-                  min={0.5}
-                  max={2}
-                  step={0.01}
-                  disabled={disabled}
-                  onChange={(v) => setHousehold({ classes: h.classes.map((x, j) => (j === i ? { ...x, multiplier: v } : x)) })}
-                />
-                {h.classes.length > 1 && (
-                  <button
-                    type="button"
-                    aria-label={`Remove class ${c.code}`}
-                    disabled={disabled}
-                    onClick={() => setHousehold({ classes: h.classes.filter((_, j) => j !== i) })}
-                    className="p-1 text-ink-400 hover:text-red-500 cursor-pointer disabled:opacity-40"
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                )}
-              </div>
-            ))}
-            <button
-              type="button"
-              className={smallBtn}
-              disabled={disabled || h.classes.length >= 10}
-              onClick={() => setHousehold({ classes: [...h.classes, { code: "", name: "", multiplier: 1 }] })}
-            >
-              <Plus size={12} /> Add class
-            </button>
-          </div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {PSO_OFFICES.map((office) => (
-              <label key={office} className="flex items-center justify-between gap-2 text-sm rounded-md border border-border/60 px-3 py-1.5">
-                <span className="text-ink-700">{office}</span>
-                <select
-                  className={inputCls}
-                  value={h.province_class[office] ?? ""}
-                  disabled={disabled}
-                  onChange={(e) => setHousehold({ province_class: { ...h.province_class, [office]: e.target.value } })}
-                >
-                  <option value="">—</option>
-                  {h.classes.map((c, i) => (
-                    <option key={i} value={c.code}>
-                      {c.code} ×{c.multiplier}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-          </div>
-        </Field>
-
         <Field label="A round missing its NR or DF">
           <select
             className={inputCls}
@@ -583,67 +799,17 @@ export default function RatingSettingsClient({
           </select>
         </Field>
       </Section>
+      {householdExtra}
+      </div>
 
-      <Section
-        title="Who edits what"
-        lead="SuperAdmin can always edit everything. RSSO can turn switches off; only SuperAdmin can give RSSO a permission it doesn't have."
-      >
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left font-mono text-[10px] uppercase tracking-wider text-ink-400 border-b border-border">
-                <th className="py-2 pr-3 font-medium">Input</th>
-                <th className="py-2 px-3 font-medium text-center">PSO (own province)</th>
-                <th className="py-2 px-3 font-medium text-center">RSSO</th>
-                <th className="py-2 pl-3 font-medium text-center">SuperAdmin</th>
-              </tr>
-            </thead>
-            <tbody>
-              {PERMISSION_ROWS.map(({ key, label }) => {
-                const perm = settings.permissions[key];
-                const rssoNeedsSuper = !isSuperAdmin && !savedPerms[key]?.rsso;
-                return (
-                  <tr key={key} className="border-b border-border/50 last:border-0">
-                    <td className="py-2 pr-3 text-ink-700">{label}</td>
-                    <td className="py-2 px-3 text-center">
-                      <input
-                        type="checkbox"
-                        aria-label={`PSO may edit: ${label}`}
-                        checked={perm.pso}
-                        disabled={disabled}
-                        onChange={(e) =>
-                          setSettings((s) => ({
-                            ...s,
-                            permissions: { ...s.permissions, [key]: { ...s.permissions[key], pso: e.target.checked } },
-                          }))
-                        }
-                      />
-                    </td>
-                    <td className="py-2 px-3 text-center">
-                      <input
-                        type="checkbox"
-                        aria-label={`RSSO may edit: ${label}`}
-                        title={rssoNeedsSuper ? "Only SuperAdmin can give RSSO this permission" : undefined}
-                        checked={perm.rsso}
-                        disabled={disabled || (rssoNeedsSuper && !perm.rsso)}
-                        onChange={(e) =>
-                          setSettings((s) => ({
-                            ...s,
-                            permissions: { ...s.permissions, [key]: { ...s.permissions[key], rsso: e.target.checked } },
-                          }))
-                        }
-                      />
-                    </td>
-                    <td className="py-2 pl-3 text-center text-emerald-600">
-                      <Check size={14} className="inline" aria-label="Always" />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </Section>
+      {OTHER_TABS.map((t) =>
+        tab === t.id ? (
+          <div key={t.id} className="rounded-xl border border-dashed border-border bg-surface px-5 py-10 text-center text-sm text-ink-400">
+            {t.note}
+          </div>
+        ) : null
+      )}
+
 
       {!locked && (
         <div className="fixed bottom-4 right-4 z-40 flex items-center gap-3 rounded-xl border border-border bg-surface px-4 py-2.5 shadow-lg">

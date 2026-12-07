@@ -198,6 +198,7 @@ export function FaBreakdownDialog({
                       <td className="py-1">
                         {COMPONENT_LABEL[key] ?? key}
                         {p.missing && <span className="ml-1 text-[11px] text-amber-700">(not tagged: scores 0)</span>}
+                        {p.unfinished && <span className="ml-1 text-[11px] text-amber-700">(not scored yet: counts as 0)</span>}
                       </td>
                       <td className="py-1 text-right font-mono">{p.points == null ? "…" : fmtNum(p.points)}</td>
                       <td className="py-1 text-right font-mono">{fmtNum(p.weight)}</td>

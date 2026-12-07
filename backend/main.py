@@ -1033,6 +1033,15 @@ DEFAULT_RATING_SETTINGS = {
         # Multiply provincial ratings by the province class weight (PCW) as the PSA
         # awards matrix does. Off: ratings are each province's own score.
         "apply_pcw": False,
+        # Each category's share of a province's overall Field Awards rating (total 100).
+        "category_weights": {"Household": 100, "Agri": 0, "Establishment": 0, "Censuses": 0, "CBMS": 0},
+        # Mid-year review: January to the end of this month. Year-end: the whole year.
+        "midyear_end_month": 6,
+        # Rounds still waiting for a score: "leave_out" of the average, or "zero" (missing parts score 0).
+        "unfinished_rounds": "leave_out",
+        # Most timeliness points for a submission after the original due date under an
+        # approved extension; None = full points.
+        "extension_cap": None,
     },
     "household": {
         "weights": {"tnr": 10, "qlnr": 20, "tdf": 20, "qldf": 50},
@@ -1128,6 +1137,10 @@ class GeneralSettings(BaseModel):
     decimals: int = Field(ge=0, le=4)
     cap_100: bool
     apply_pcw: bool = False
+    category_weights: Dict[str, float] = Field(default_factory=lambda: {"Household": 100})
+    midyear_end_month: int = Field(default=6, ge=1, le=11)
+    unfinished_rounds: Literal["leave_out", "zero"] = "leave_out"
+    extension_cap: Optional[float] = Field(default=None, ge=0, le=5)
 
 class RatingWeights(BaseModel):
     tnr: float = Field(ge=0, le=100)
@@ -1172,6 +1185,11 @@ def _check_rating_settings(body: RatingSettingsBody) -> dict:
     """Checks what Pydantic can't (sums, order, references) and returns plain data."""
     h = body.household
     w = h.weights
+    cw = body.general.category_weights
+    if any(k not in FA_CATEGORIES for k in cw) or any(v < 0 or v > 100 for v in cw.values()):
+        raise HTTPException(status_code=400, detail="Unknown category or weight out of range.")
+    if abs(sum(cw.values()) - 100) > 0.001:
+        raise HTTPException(status_code=400, detail="The category weights must add up to 100.")
     if abs(w.tnr + w.qlnr + w.tdf + w.qldf - 100) > 0.001:
         raise HTTPException(status_code=400, detail="The four component weights must add up to 100.")
     for label, scale in (("Narrative report timeliness", h.nr_timeliness), ("Data files timeliness", h.df_timeliness)):
@@ -2835,7 +2853,7 @@ def save_pap_workload(pap_id: str, office: str, body: WorkloadUpdate, request: R
 # deliverable and province, round scores, PAP scores and the province's Household
 # rating. Rules and their order are written out in the design doc.
 # ─────────────────────────────────────────────
-MIDYEAR_PERIODS = {"January", "February", "March", "April", "May", "June", "Q1", "Q2"}
+QUARTER_END_MONTH = {"Q1": 3, "Q2": 6, "Q3": 9, "Q4": 12}
 
 def _iso(d):
     return d.isoformat() if d else None
@@ -2926,6 +2944,9 @@ def _score_activity(act, sub, settings, workload_total, today):
     if actual:
         days, skipped = _days_late(due, actual, {"day_count": "calendar"})
         pts, band = _scale_points(scale, days)
+        cap = g.get("extension_cap")
+        if ext and cap is not None and deadline and actual > deadline and pts > cap:
+            pts, band = float(cap), f"{band}, capped at {cap:g} for an extension"
         t.update(status="rated", points=pts, days_late=days, days_skipped=skipped, band=band)
     elif due and today > due:
         t.update(status="not_submitted", points=float(scale["not_submitted_points"]), band="not submitted")
@@ -3012,11 +3033,16 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
     order = {p: i for i, p in enumerate(PERIOD_ORDER)}
     for (pap_id, period), outs in sorted(rounds.items(), key=lambda kv: (kv[0][0], order.get(kv[0][1], 99))):
         if period_filter == "midyear":
+            end_month = int(g.get("midyear_end_month", 6))
             if period == "one-time":
                 due = min((_to_date(x.deadline) for x in outs.values()), default=None)
-                if not due or due > date(year, 6, 30):
+                cutoff = date(year, end_month + 1, 1) - timedelta(days=1)
+                if not due or due > cutoff:
                     continue
-            elif period not in MIDYEAR_PERIODS:
+            elif period in QUARTER_END_MONTH:
+                if QUARTER_END_MONTH[period] > end_month:
+                    continue
+            elif period in PERIOD_ORDER[:12] and PERIOD_ORDER.index(period) + 1 > end_month:
                 continue
         for o in offices:
             parts, pending = [], False
@@ -3027,9 +3053,13 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
                         parts.append({"output": out, "component": comp, "weight": w[key], "points": 0.0, "missing": True})
                     continue
                 r = activities[act.id][o][comp]
-                if r["points"] is None:
+                pts = r["points"]
+                if pts is None:
+                    if g.get("unfinished_rounds") == "zero":
+                        parts.append({"output": out, "component": comp, "weight": w[key], "points": 0.0, "unfinished": True})
+                        continue
                     pending = True
-                parts.append({"output": out, "component": comp, "weight": w[key], "points": r["points"]})
+                parts.append({"output": out, "component": comp, "weight": w[key], "points": pts})
             used = sum(p["weight"] for p in parts)
             score = None
             if not pending and used:
@@ -3062,9 +3092,16 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
         capped = False
         if rating is not None and g.get("cap_100", True) and rating > 100:
             rating, capped = 100.0, True
+        # Overall Field Awards rating: category ratings weighted by category weights.
+        # Only Household has rules so far; categories without a rating are left out.
+        categories = {"Household": rating}
+        cw = g.get("category_weights") or {"Household": 100}
+        onum = sum(categories[c] * cw.get(c, 0) for c in categories if categories[c] is not None)
+        oden = sum(cw.get(c, 0) for c in categories if categories[c] is not None)
         provinces[o] = {"paps": sorted(pap_list, key=lambda x: x["pap_name"].lower()), "base": base,
                         "pcw": pcw if g.get("apply_pcw") else None, "class": cls, "rating": rating,
-                        "capped": capped, "weights_counted": den}
+                        "capped": capped, "weights_counted": den,
+                        "categories": categories, "overall": onum / oden if oden else None}
     return {"settings": settings, "activities": activities, "rounds": round_out, "provinces": provinces}
 
 @app.get("/api/paps/{pap_id}/fa-scores")

@@ -19,11 +19,11 @@ export const metadata = {
 };
 
 interface Props {
-  searchParams: Promise<{ year?: string }>;
+  searchParams: Promise<{ year?: string; tab?: string }>;
 }
 
 export default async function RatingSettingsPage({ searchParams }: Props) {
-  const { year: yearParam } = await searchParams;
+  const { year: yearParam, tab } = await searchParams;
   await requireAccess("/pap-config");
 
   const year = pickYear(yearParam, new Date().getFullYear());
@@ -55,10 +55,15 @@ export default async function RatingSettingsPage({ searchParams }: Props) {
         }
       />
       {info ? (
-        <div className="space-y-5 pb-24">
-          <RatingSettingsClient key={year} info={info} userRole={me?.portal_role ?? null} />
-          <RoundsSection key={`rounds-${year}`} year={year} info={rounds} />
-          <WorkloadSection key={`workload-${year}`} year={year} info={workload} />
+        <div className="pb-24">
+          <RatingSettingsClient
+            key={year}
+            info={info}
+            userRole={me?.portal_role ?? null}
+            initialTab={tab}
+            generalExtra={<WorkloadSection key={`workload-${year}`} year={year} info={workload} />}
+            householdExtra={<RoundsSection key={`rounds-${year}`} year={year} info={rounds} />}
+          />
         </div>
       ) : (
         <div className="border border-border rounded-xl bg-surface p-10 text-center text-sm text-ink-400">

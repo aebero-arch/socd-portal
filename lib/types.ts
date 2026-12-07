@@ -329,6 +329,14 @@ export type RatingSettings = {
     cap_100: boolean;
     /** Multiply provincial ratings by the province class weight (PSA awards style). Off by default. */
     apply_pcw?: boolean;
+    /** Each category's share of a province's overall Field Awards rating (total 100). */
+    category_weights?: Record<string, number>;
+    /** Mid-year review covers January to this month (1–11); default 6. */
+    midyear_end_month?: number;
+    /** Rounds still waiting for a score at review time. */
+    unfinished_rounds?: "leave_out" | "zero";
+    /** Most timeliness points for a submission after the original due date under an extension; null = no cap. */
+    extension_cap?: number | null;
   };
   household: {
     weights: { tnr: number; qlnr: number; tdf: number; qldf: number };
@@ -424,6 +432,8 @@ export type FaRoundPart = {
   points: number | null;
   /** The round has no deliverable for this output (strict rule: scores 0). */
   missing?: boolean;
+  /** Not scored yet, counted as 0 by the "unfinished rounds" setting. */
+  unfinished?: boolean;
 };
 
 export type FaRound = {

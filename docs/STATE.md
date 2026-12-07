@@ -104,6 +104,15 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
   by the UI; domain/regional ratings are out of scope. Rows whose period lost its tags stay but are ignored. Saving is locked
   with the year.
 
+### General settings added with the tabs
+- `general.category_weights` (total 100; Household 100 until other categories have
+  rules) → `provinces[o].overall`, categories without a rating left out.
+- `general.midyear_end_month` (1–11, default 6): mid-year covers months ≤ it, quarters
+  ending by it, one-time deliverables due by the end of it.
+- `general.unfinished_rounds`: "leave_out" (default) or "zero" (pending parts score 0, marked `unfinished`).
+- `general.extension_cap`: null (full points) or the most timeliness points when
+  submitted after the original due date under an extension.
+
 ### Calculation
 `backend/main.py` → `_fa_compute` (+ `_score_activity`, `_days_late`, `_scale_points`, `_error_points`, `_fa_data`), GET `/api/paps/{pap_id}/fa-scores`, GET `/api/fa-ratings/{year}?period=year|midyear`; UI `monitoring/[papId]/fa-score.tsx`
 
