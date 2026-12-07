@@ -10,6 +10,7 @@
     "dev:lan": "next dev -H 0.0.0.0"
   },
   "dependencies": {
+    "@fontsource-variable/public-sans": "^5.3.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.24.0",
     "next": "16.2.10",

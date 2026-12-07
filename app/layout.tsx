@@ -1,15 +1,10 @@
 import type { Metadata } from "next";
-import { Public_Sans } from "next/font/google";
-import "./globals.css";
-
 // One typeface for the whole portal: Public Sans, an open font made for government
-// websites. Plain and readable, with figures that line up in tables.
-const publicSans = Public_Sans({
-  variable: "--font-public-sans",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  display: "swap",
-});
+// websites. Plain and readable, with figures that line up in tables. It ships with
+// the portal (@fontsource-variable/public-sans), so builds never download it from
+// Google, which failed now and then on Vercel.
+import "@fontsource-variable/public-sans";
+import "./globals.css";
 
 // Vercel sets VERCEL_ENV to "preview" for every branch except main, so the dev
 // site (socd-dev.rsso11.xyz) is marked while the live site and local dev are not.
@@ -28,7 +23,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body
-        className={`${publicSans.variable} antialiased`}
+        className="antialiased"
       >
         {isDevSite && (
           <>
