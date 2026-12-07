@@ -19,11 +19,22 @@ async function getAuthHeaders() {
 }
 
 /** Fetch the logged-in user's personnel record (includes portal_role + office) */
-export async function getMyProfile(): Promise<{ portal_role: PortalRole | null; office: string | null; name: string } | null> {
+export async function getMyProfile(): Promise<{
+  portal_role: PortalRole | null;
+  office: string | null;
+  name: string;
+  /** Head of a PSO office. */
+  is_office_head: boolean;
+} | null> {
   // Uses the page load's shared /api/me result instead of a new request.
   const me = await getMe();
   if (!me) return null;
-  return { portal_role: me.portal_role ?? null, office: me.office ?? null, name: me.name ?? "" };
+  return {
+    portal_role: me.portal_role ?? null,
+    office: me.office ?? null,
+    name: me.name ?? "",
+    is_office_head: !!me.is_office_head,
+  };
 }
 
 /** Fetch the logged-in user's role only */

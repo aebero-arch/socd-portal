@@ -18,6 +18,8 @@ interface Props {
   initialSubmissions: PapSubmission[];
   userRole: PortalRole | null;
   userOffice: string | null;   // e.g. "Davao del Sur" for PSO, null/RSSO for RSSO
+  /** Head of a PSO office: sees ratings before release and sets focal persons. */
+  isHead?: boolean;
   initialFocal: FocalAssignment[];
   staff: StaffOption[];
   /** Whether RSSO has released this PAP year's ratings to PSO accounts. */
@@ -39,6 +41,7 @@ export default function PapDetailClient({
   initialSubmissions,
   userRole,
   userOffice,
+  isHead = false,
   initialFocal,
   staff,
   ratingsReleased,
@@ -50,7 +53,7 @@ export default function PapDetailClient({
   const isRSSO         = userRole === "RSSO" || userRole === "SuperAdmin";
   const isPSO          = userRole === "PSO";
   // RSSO always sees ratings; PSO only once RSSO releases the year.
-  const showRatings    = isRSSO || (isPSO && ratingsReleased);
+  const showRatings    = isRSSO || (isPSO && (ratingsReleased || isHead));
 
   // PSO starts on their own province tab; RSSO starts on "All Provinces"
   const defaultTab = isPSO && userOffice ? userOffice : ALL_TAB;
@@ -82,7 +85,8 @@ export default function PapDetailClient({
   const onProvince = activeTab !== ALL_TAB;
   const current = focal.find((f) => f.office === activeTab);
   // RSSO can set any province's focal persons; PSO only their own.
-  const canSetFocal = isRSSO || (isPSO && userOffice === activeTab);
+  // Provincial focal persons: RSSO, or the head of that province's office.
+  const canSetFocal = isRSSO || (isPSO && isHead && userOffice === activeTab);
 
   return (
     <div className="flex flex-col gap-4">
@@ -193,6 +197,7 @@ export default function PapDetailClient({
           locked={locked}
           ratingSettings={ratingSettings}
           userOffice={userOffice}
+          isHead={isHead}
           workload={workload}
           onWorkloadChange={(w) => {
             setWorkload(w);

@@ -11,6 +11,8 @@ export type Me = {
   portal_role: PortalRole | null;
   /** False for accounts that only sign in with Google. */
   has_password?: boolean;
+  /** Head of a PSO office (position Chief Statistical Specialist or Officer-in-Charge…). */
+  is_office_head?: boolean;
 };
 
 export type MeResult = {

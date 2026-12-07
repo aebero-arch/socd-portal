@@ -111,6 +111,21 @@ each PAP's rounds, with amber for a round missing its NR or DF. Survey domain (t
 regional side of the PSA matrix) is set aside for now. The import template's FA
 Output and Monitoring Only columns set the tags. Copying a year copies the weights.
 
+### Heads of PSO offices
+
+A PSO account whose position starts with **Chief Statistical Specialist** or
+**Officer-in-Charge** (e.g. "Officer-in-Charge (Supervising Statistical
+Specialist)") heads its office. A head:
+- sees their province's ratings (PAP Monitoring points and PAP Ratings) before RSSO
+  releases the year to PSO staff;
+- is the only PSO account that sets their province's focal persons;
+- edits their province's inputs where the **Head of office** column of Who edits
+  what is on, even if PSO is off (defaults: actual dates, error rates, workload);
+- adds and edits their own office's PSO staff in the Personnel Directory (RSSO
+  keeps portal roles, passwords, deleting and importing).
+Positions are chosen from a searchable list of PSO positions (other titles can be
+typed). The **Leave Schedule** is for SOCD and SuperAdmin only.
+
 ### PAP Ratings page
 
 **PAP Ratings** (sidebar; RSSO/SuperAdmin always, PSO once RSSO releases the year,

@@ -65,6 +65,7 @@ export default async function PapDetailPage({ params }: Props) {
         initialSubmissions={initialSubmissions}
         userRole={profile?.portal_role ?? null}
         userOffice={profile?.office ?? null}
+        isHead={!!profile?.is_office_head}
         initialFocal={focal}
         staff={staff}
         ratingsReleased={releasedYears.includes(pap.year)}

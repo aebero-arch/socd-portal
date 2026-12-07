@@ -17,7 +17,9 @@ export async function requireAccess(href: string): Promise<void> {
     return;
   }
   const role = me.portal_role ?? null;
-  // Only PSO accounts depend on released ratings, so only they need the extra lookup.
-  const ratingsReleased = access === "ratings" && role === "PSO" ? (await getReleasedYears()).length > 0 : false;
-  if (!canOpen(access, role, ratingsReleased)) redirect("/");
+  const isHead = !!me.is_office_head;
+  // Only PSO staff (not heads) depend on released ratings, so only they need the extra lookup.
+  const ratingsReleased =
+    access === "ratings" && role === "PSO" && !isHead ? (await getReleasedYears()).length > 0 : false;
+  if (!canOpen(access, { role, office: me.office, isHead, ratingsReleased })) redirect("/");
 }

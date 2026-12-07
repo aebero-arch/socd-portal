@@ -354,7 +354,8 @@ export type RatingSettings = {
     missing_output: "strict" | "reweight";
   };
   /** Who may edit each input besides SuperAdmin, who always may. */
-  permissions: Record<PermissionKey, { pso: boolean; rsso: boolean }>;
+  /** head: the head of a PSO office, for their own province, even where PSO is off. */
+  permissions: Record<PermissionKey, { pso: boolean; rsso: boolean; head?: boolean }>;
 };
 
 export type PermissionKey = "actual_dates" | "nr_topics" | "error_rate" | "extension" | "workload";
@@ -377,13 +378,13 @@ export type RatingSettingsInfo = {
   locked_by_name: string | null;
 };
 
-/** Whether a role may edit an input under a year's permissions grid. */
-export function mayEdit(role: PortalRole | null, settings: RatingSettings | null, key: PermissionKey): boolean {
+/** Whether a role may edit an input under a year's permissions grid. isHead: a head of a PSO office. */
+export function mayEdit(role: PortalRole | null, settings: RatingSettings | null, key: PermissionKey, isHead = false): boolean {
   if (role === "SuperAdmin") return true;
   const perm = settings?.permissions[key];
   if (!perm) return false;
   if (role === "RSSO") return perm.rsso;
-  if (role === "PSO") return perm.pso;
+  if (role === "PSO") return perm.pso || (isHead && !!perm.head);
   return false;
 }
 
@@ -509,3 +510,32 @@ export type FaRatingsReport = {
     unfinished_rounds: "leave_out" | "zero";
   };
 };
+
+// ── Positions ────────────────────────────────────────────────────────────────
+/** PSO office positions, from the head of office down. */
+export const PSO_POSITIONS = [
+  "Chief Statistical Specialist",
+  "Officer-in-Charge",
+  "Supervising Statistical Specialist",
+  "Senior Statistical Specialist",
+  "Statistical Specialist II",
+  "Statistical Specialist I",
+  "Information Systems Analyst II",
+  "Information Systems Analyst I",
+  "Statistical Analyst",
+  "Information Officer I",
+  "Assistant Statistician",
+  "Statistical Clerk",
+  "Administrative Officer I",
+  "Administrative Aide VI",
+] as const;
+
+/** Positions that head a PSO office. */
+export const HEAD_POSITIONS = ["Chief Statistical Specialist", "Officer-in-Charge"] as const;
+
+/** A PSO staff member who heads their provincial office. */
+export function isOfficeHead(staff: Pick<StaffMember, "office" | "role">): boolean {
+  if (!staff.office || !(PSO_OFFICES as readonly string[]).includes(staff.office)) return false;
+  const role = staff.role.trim().toLowerCase();
+  return HEAD_POSITIONS.some((h) => h.toLowerCase() === role);
+}

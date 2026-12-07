@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Copy, Check, Phone, Mail, UserPlus, Download, Pencil, Trash2, Loader2, Upload, AlertCircle, CheckCircle2 } from "lucide-react";
 import type { StaffMember, Office, PortalRole } from "@/lib/types";
-import { OFFICES } from "@/lib/types";
+import { OFFICES, isOfficeHead } from "@/lib/types";
 import StaffModal from "./staff-modal";
 import type { EditDialog } from "@/components/dialog";
 import { updateStaffStatus, deleteStaff, addStaff } from "./actions";
@@ -88,9 +88,13 @@ interface ContactRowProps {
   staff: StaffMember;
   onEdit: (staff: StaffMember) => void;
   isSuperAdmin: boolean;
+  /** SuperAdmin, or the head of this person's office. */
+  canManage: boolean;
+  /** Whether the table has an Actions column. */
+  showActions: boolean;
 }
 
-function ContactRow({ staff, onEdit, isSuperAdmin }: ContactRowProps) {
+function ContactRow({ staff, onEdit, isSuperAdmin, canManage, showActions }: ContactRowProps) {
   const [status, setStatus] = useState(staff.status);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -134,7 +138,14 @@ function ContactRow({ staff, onEdit, isSuperAdmin }: ContactRowProps) {
               .slice(0, 2)}
           </div>
           <div>
-            <p className="text-sm font-medium text-ink leading-tight">{staff.name}</p>
+            <p className="text-sm font-medium text-ink leading-tight">
+              {staff.name}
+              {isOfficeHead(staff) && (
+                <span className="ml-2 align-middle text-[9px] px-1.5 py-0.5 rounded border border-accent/30 bg-accent-50 text-accent-600 font-mono font-semibold">
+                  Head of office
+                </span>
+              )}
+            </p>
             <p className="text-xs text-ink-400 leading-tight mt-0.5">{staff.role}</p>
           </div>
         </div>
@@ -169,7 +180,7 @@ function ContactRow({ staff, onEdit, isSuperAdmin }: ContactRowProps) {
         <select
           value={status}
           onChange={handleStatusChange}
-          disabled={!isSuperAdmin || isUpdating}
+          disabled={!canManage || isUpdating}
           className={`rounded px-2.5 py-1 text-xs font-mono border focus:outline-none transition-all cursor-pointer ${
             status === "in-office" ? "bg-accent-50 border-accent/20 text-accent-600" :
             status === "wfh" ? "bg-warm-50 border-warm/20 text-warm" :
@@ -183,24 +194,28 @@ function ContactRow({ staff, onEdit, isSuperAdmin }: ContactRowProps) {
           <option value="on-leave">On Leave</option>
         </select>
       </td>
-      {isSuperAdmin && (
+      {showActions && (
         <td className="py-3 px-4 pr-6">
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => onEdit(staff)}
-              title="Edit Staff Member"
-              className="p-1 text-ink-400 hover:text-accent hover:bg-accent-50/50 rounded transition-colors cursor-pointer"
-            >
-              <Pencil size={14} />
-            </button>
-            <button
-              onClick={handleDelete}
-              title="Delete Staff Member"
-              disabled={isDeleting}
-              className="p-1 text-ink-400 hover:text-red-500 hover:bg-red-50/50 rounded transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {isDeleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
-            </button>
+            {canManage && (
+              <button
+                onClick={() => onEdit(staff)}
+                title="Edit Staff Member"
+                className="p-1 text-ink-400 hover:text-accent hover:bg-accent-50/50 rounded transition-colors cursor-pointer"
+              >
+                <Pencil size={14} />
+              </button>
+            )}
+            {isSuperAdmin && (
+              <button
+                onClick={handleDelete}
+                title="Delete Staff Member"
+                disabled={isDeleting}
+                className="p-1 text-ink-400 hover:text-red-500 hover:bg-red-50/50 rounded transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isDeleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+              </button>
+            )}
           </div>
         </td>
       )}
@@ -241,10 +256,13 @@ export default function PersonnelDirectoryClient({
   staff,
   userRole,
   userOffice,
+  isHead = false,
 }: {
   staff: StaffMember[];
   userRole: PortalRole | null;
   userOffice?: string | null;
+  /** Head of a PSO office: adds and edits their own office's staff. */
+  isHead?: boolean;
 }) {
   const isSuperOrRsso = userRole === "SuperAdmin" || userRole === "RSSO";
 
@@ -256,6 +274,9 @@ export default function PersonnelDirectoryClient({
   const [importState, setImport] = useState<ImportState>({ step: "idle" });
 
   const isSuperAdmin = userRole === "SuperAdmin";
+  const headOffice = !isSuperAdmin && isHead ? userOffice ?? null : null;
+  const canManage = (s: StaffMember) => isSuperAdmin || (!!headOffice && s.office === headOffice && (s.portal_role ?? "PSO") === "PSO");
+  const showActions = isSuperAdmin || !!headOffice;
 
   const visibleOffices = OFFICES;
 
@@ -425,6 +446,7 @@ export default function PersonnelDirectoryClient({
       {dialog && (
         <StaffModal
           staff={dialog.kind === "edit" ? dialog.item : undefined}
+          headOffice={headOffice}
           onClose={() => setDialog(null)}
           onSuccess={() => {
             setDialog(null);
@@ -542,6 +564,15 @@ export default function PersonnelDirectoryClient({
               </button>
             </>
           )}
+          {!isSuperAdmin && headOffice && (
+            <button
+              onClick={handleAddClick}
+              className="flex items-center justify-center gap-2 px-4 py-2 bg-ink hover:bg-ink-700 text-white text-xs font-mono uppercase tracking-wide rounded-md transition-colors shadow-sm cursor-pointer w-full sm:w-auto shrink-0"
+            >
+              <UserPlus size={14} />
+              Add Staff to {headOffice}
+            </button>
+          )}
         </div>
       </div>
 
@@ -625,7 +656,7 @@ export default function PersonnelDirectoryClient({
                 <th className="text-left py-2.5 px-4 font-mono text-[10px] uppercase tracking-widest text-ink-400">
                   Status
                 </th>
-                {isSuperAdmin && (
+                {showActions && (
                   <th className="text-left py-2.5 px-4 pr-6 font-mono text-[10px] uppercase tracking-widest text-ink-400 w-24">
                     Actions
                   </th>
@@ -639,6 +670,8 @@ export default function PersonnelDirectoryClient({
                   staff={s}
                   onEdit={handleEditClick}
                   isSuperAdmin={isSuperAdmin}
+                  canManage={canManage(s)}
+                  showActions={showActions}
                 />
               ))}
             </tbody>

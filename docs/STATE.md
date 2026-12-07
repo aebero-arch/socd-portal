@@ -104,6 +104,9 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
   by the UI; domain/regional ratings are out of scope. Rows whose period lost its tags stay but are ignored. Saving is locked
   with the year.
 
+### Heads of office
+`backend/main.py` → `HEAD_POSITIONS`, `_is_office_head` (PSO + position prefix), `/api/me` `is_office_head`, `verify_staff_manager` + `_guard_head_staff_change`, `verify_leave_user` / `_may_use_leave` (SOCD + SuperAdmin), permissions `head` key (deep-merged per input in `_merge_settings`), `_may_edit` head check. Frontend: `lib/nav.ts` `Viewer` + access "socd", `mayEdit(..., isHead)`, `components/position-picker.tsx`.
+
 ### PAP Ratings page
 `app/(portal)/ratings/page.tsx` (GET `/api/fa-ratings/{year}?period=`), `app/(portal)/ratings/how/page.tsx` (from `getRatingSettings`); nav access "ratings".
 - `focal_persons`: main provincial focal persons from `pap_focal_persons`, average of

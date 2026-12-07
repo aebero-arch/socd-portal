@@ -76,7 +76,11 @@ export default async function Home() {
         ];
   }
 
-  const visibleShortcuts = modulesFor(user?.portal_role ?? null).filter((m) => m.shortcut);
+  const visibleShortcuts = modulesFor({
+    role: user?.portal_role ?? null,
+    office: user?.office,
+    isHead: !!user?.is_office_head,
+  }).filter((m) => m.shortcut);
 
   return (
     <div>

@@ -4,15 +4,18 @@ import { useState } from "react";
 import { addStaff, editStaff } from "./actions";
 import { Dialog, DialogActions, FormError } from "@/components/dialog";
 import { useSaveStatus } from "@/lib/form-status";
+import PositionPicker from "@/components/position-picker";
 import { OFFICES, RSSO_OFFICES, PSO_OFFICES, derivePortalRole, type StaffMember, type Office, type PortalRole } from "@/lib/types";
 
 interface Props {
   staff?: StaffMember; // If provided, we are in Edit Mode
+  /** Set when a head of office is adding or editing: the office is theirs and the role PSO. */
+  headOffice?: string | null;
   onClose: () => void;
   onSuccess: () => void;
 }
 
-export default function StaffModal({ staff, onClose, onSuccess }: Props) {
+export default function StaffModal({ staff, headOffice, onClose, onSuccess }: Props) {
   const isEdit = !!staff;
   const { busy, error, run } = useSaveStatus();
 
@@ -35,9 +38,9 @@ export default function StaffModal({ staff, onClose, onSuccess }: Props) {
   }
 
   // Portal role state — auto-derived from office, but overridable
-  const [selectedOffice, setSelectedOffice] = useState<Office | "">(staff?.office || "");
+  const [selectedOffice, setSelectedOffice] = useState<Office | "">((headOffice as Office) || staff?.office || "");
   const [portalRole, setPortalRole] = useState<PortalRole | "">(
-    staff?.portal_role || ""
+    headOffice ? "PSO" : staff?.portal_role || ""
   );
 
   // Auto-derive portal role when office changes
@@ -100,16 +103,18 @@ export default function StaffModal({ staff, onClose, onSuccess }: Props) {
         <label className="block font-mono text-[10px] uppercase tracking-wider text-ink-400">
           Position / Designation <span className="text-warm">*</span>
         </label>
-        <input
-          type="text"
-          name="role"
-          required
-          defaultValue={staff?.role || ""}
-          className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm placeholder:text-ink-400/50 focus:outline-none focus:ring-2 focus:ring-accent/20 transition-all text-ink font-body"
-        />
+        <PositionPicker name="role" required defaultValue={staff?.role || ""} />
       </div>
 
-      {/* Office / Province + Portal Role (side by side) */}
+      {/* Office / Province + Portal Role (side by side). A head of office can only add
+          to their own office, as PSO accounts. */}
+      {headOffice ? (
+        <div className="rounded-md border border-border bg-background px-3 py-2 text-sm text-ink-700">
+          <input type="hidden" name="office" value={headOffice} />
+          <input type="hidden" name="portal_role" value="PSO" />
+          {headOffice} · PSO account
+        </div>
+      ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="space-y-1">
           <label className="block font-mono text-[10px] uppercase tracking-wider text-ink-400">
@@ -156,6 +161,8 @@ export default function StaffModal({ staff, onClose, onSuccess }: Props) {
         </div>
       </div>
 
+      )}
+
       {/* Contact Number with Area Code */}
       <div className="space-y-1">
         <label className="block font-mono text-[10px] uppercase tracking-wider text-ink-400">
@@ -181,6 +188,7 @@ export default function StaffModal({ staff, onClose, onSuccess }: Props) {
         </div>
       </div>
 
+      {!headOffice && (
       <div className="space-y-1">
         <label htmlFor="staff-password" className="block font-mono text-[10px] uppercase tracking-wider text-ink-400">
           {isEdit ? "New password" : "Password"} <span className="text-ink-400/50">(optional)</span>
@@ -196,6 +204,7 @@ export default function StaffModal({ staff, onClose, onSuccess }: Props) {
           className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm placeholder:text-ink-400/50 focus:outline-none focus:ring-2 focus:ring-accent/20 transition-all text-ink font-body"
         />
       </div>
+      )}
 
       <FormError message={error} />
     </Dialog>

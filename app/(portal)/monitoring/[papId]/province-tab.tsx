@@ -195,11 +195,12 @@ interface EditModalProps {
   sampleLabel: string;
   /** The year's rating settings (topics, how errors are entered) and permissions. */
   settings: RatingSettings | null;
+  isHead: boolean;
   onClose: () => void;
   onSave: (patch: Parameters<typeof upsertSubmission>[2]) => Promise<void>;
 }
 
-function SubmissionEditModal({ activity, submission, office, userRole, canEditActualDates, workloadOn, workloadRate: rateFromWorkload, totalSamples, sampleLabel, settings, onClose, onSave }: EditModalProps) {
+function SubmissionEditModal({ activity, submission, office, userRole, canEditActualDates, workloadOn, workloadRate: rateFromWorkload, totalSamples, sampleLabel, settings, isHead, onClose, onSave }: EditModalProps) {
   const isRSSO = userRole === "RSSO" || userRole === "SuperAdmin";
   const isPSO  = userRole === "PSO";
 
@@ -219,9 +220,9 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
   const isDF = household && activity.fa_output === "DF";
   const topicNames = settings?.household.nr_topics ?? [];
   const errorByCount = settings?.household.error_entry === "count";
-  const canTopics = mayEdit(userRole, settings, "nr_topics");
-  const canErrors = mayEdit(userRole, settings, "error_rate");
-  const canExtension = mayEdit(userRole, settings, "extension");
+  const canTopics = mayEdit(userRole, settings, "nr_topics", isHead);
+  const canErrors = mayEdit(userRole, settings, "error_rate", isHead);
+  const canExtension = mayEdit(userRole, settings, "extension", isHead);
   const initialTopics = parseTopics(submission?.nr_topics);
   const [topics, setTopics] = useState<number[] | null>(initialTopics);
   const initialPct = submission?.df_error_pct != null ? String(Number(submission.df_error_pct)) : "";
@@ -548,6 +549,8 @@ interface Props {
   ratingSettings: RatingSettings | null;
   /** The signed-in account's office (a province for PSO). */
   userOffice: string | null;
+  /** Head of a PSO office (the Head column of the permissions grid applies). */
+  isHead?: boolean;
   workload: PapWorkload | null;
   onWorkloadChange: (data: PapWorkload) => void;
   /** Field Awards points; null when not shown or not loaded. */
@@ -567,6 +570,7 @@ export default function ProvinceTab({
   locked,
   ratingSettings,
   userOffice,
+  isHead = false,
   workload,
   onWorkloadChange,
   faScores,
@@ -583,7 +587,7 @@ export default function ProvinceTab({
   const workloadOn = !!workload?.settings.enabled;
   const [breakdownAct, setBreakdownAct] = useState<PapActivity | null>(null);
   const canEditWorkload =
-    mayEdit(userRole, ratingSettings, "workload") && (userRole !== "PSO" || userOffice === office);
+    mayEdit(userRole, ratingSettings, "workload", isHead) && (userRole !== "PSO" || userOffice === office);
   // IPCR column switch: RSSO/SuperAdmin only, so PSO accounts never see the IPCR column.
   const [ipcrSwitch, setShowIpcr] = useState(false);
   const showIpcr = isRSSO && ipcrSwitch;
@@ -920,7 +924,8 @@ export default function ProvinceTab({
           submission={subMap.get(editingAct.id)}
           office={office}
           userRole={userRole}
-          canEditActualDates={mayEdit(userRole, ratingSettings, "actual_dates")}
+          canEditActualDates={mayEdit(userRole, ratingSettings, "actual_dates", isHead)}
+          isHead={isHead}
           workloadOn={workloadOn}
           workloadRate={workloadRate(workload, office, periodOf(editingAct))}
           totalSamples={workloadFor(workload, office, periodOf(editingAct)).workload}

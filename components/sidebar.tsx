@@ -17,10 +17,12 @@ function NavLink({ m }: { m: Module }) {
 }
 
 export default async function Sidebar() {
-  const role = (await getMe())?.portal_role ?? null;
-  // PSO accounts see PAP Ratings only once RSSO has released a year's ratings.
-  const ratingsReleased = role === "PSO" ? (await getReleasedYears()).length > 0 : false;
-  const modules = modulesFor(role, ratingsReleased);
+  const me = await getMe();
+  const role = me?.portal_role ?? null;
+  const isHead = !!me?.is_office_head;
+  // PSO staff see PAP Ratings once RSSO has released a year's ratings; heads always.
+  const ratingsReleased = role === "PSO" && !isHead ? (await getReleasedYears()).length > 0 : false;
+  const modules = modulesFor({ role, office: me?.office, isHead, ratingsReleased });
   const main = modules.filter((m) => !m.settings);
   const settings = modules.filter((m) => m.settings);
 

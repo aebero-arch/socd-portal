@@ -796,6 +796,41 @@ def verify_session(
         raise HTTPException(status_code=503, detail="The portal is down for maintenance. Please try again later.")
     return row
 
+# Heads of PSO offices: a PSO account whose position starts with one of these, so
+# "Officer-in-Charge (Supervising Statistical Specialist)" counts too.
+HEAD_POSITIONS = ("chief statistical specialist", "officer-in-charge")
+
+def _is_office_head(user) -> bool:
+    """A PSO account that heads its provincial office (by its position)."""
+    if getattr(user, "portal_role", None) != "PSO":
+        return False
+    position = (getattr(user, "role", None) or "").strip().lower()
+    return any(position.startswith(h) for h in HEAD_POSITIONS)
+
+def _may_use_leave(user) -> bool:
+    """The leave schedule is for SOCD (and SuperAdmin)."""
+    return user.portal_role == "SuperAdmin" or (getattr(user, "office", None) or "") == "SOCD"
+
+def verify_leave_user(user=Depends(verify_session)):
+    if not _may_use_leave(user):
+        raise HTTPException(status_code=403, detail="The leave schedule is for SOCD only.")
+    return user
+
+def verify_staff_manager(user=Depends(verify_session)):
+    """SuperAdmin, RSSO, or the head of a PSO office (for their own office's staff)."""
+    if user.portal_role in ("SuperAdmin", "RSSO") or _is_office_head(user):
+        return user
+    raise HTTPException(status_code=403, detail="Only RSSO, SuperAdmin or the head of an office can manage staff.")
+
+def _guard_head_staff_change(user, office: str, target_row=None) -> None:
+    """A head manages only their own office's PSO staff, never roles above PSO."""
+    if user.portal_role in ("SuperAdmin", "RSSO"):
+        return
+    if office != user.office or (target_row is not None and target_row.office != user.office):
+        raise HTTPException(status_code=403, detail="Heads of office can only manage their own office's staff.")
+    if target_row is not None and target_row.portal_role not in (None, "PSO"):
+        raise HTTPException(status_code=403, detail="Heads of office can only manage PSO accounts.")
+
 def verify_superadmin(user=Depends(verify_session)):
     """Grants access to SuperAdmin or RSSO roles (RSSO manages the regional office)."""
     if user.portal_role not in ("SuperAdmin", "RSSO"):
@@ -1092,11 +1127,12 @@ DEFAULT_RATING_SETTINGS = {
     },
     # Who may edit each input, besides SuperAdmin (who always may).
     "permissions": {
-        "actual_dates": {"pso": True, "rsso": False},
-        "nr_topics": {"pso": False, "rsso": True},
-        "error_rate": {"pso": True, "rsso": True},
-        "extension": {"pso": False, "rsso": True},
-        "workload": {"pso": True, "rsso": True},
+        # head: the head of a PSO office, for their own province, even where PSO is off.
+        "actual_dates": {"pso": True, "head": True, "rsso": False},
+        "nr_topics": {"pso": False, "head": False, "rsso": True},
+        "error_rate": {"pso": True, "head": True, "rsso": True},
+        "extension": {"pso": False, "head": False, "rsso": True},
+        "workload": {"pso": True, "head": True, "rsso": True},
     },
 }
 PERMISSION_LABELS = {
@@ -1164,6 +1200,7 @@ class HouseholdSettings(BaseModel):
 class RolePermission(BaseModel):
     pso: bool
     rsso: bool
+    head: bool = False
 
 class RatingSettingsBody(BaseModel):
     general: GeneralSettings
@@ -1178,7 +1215,13 @@ def _merge_settings(stored: dict) -> dict:
     merged = copy.deepcopy(DEFAULT_RATING_SETTINGS)
     for section, values in (stored or {}).items():
         if section in merged and isinstance(values, dict) and isinstance(merged[section], dict):
-            merged[section].update(values)
+            if section == "permissions":
+                # Per input, so a column added later (e.g. head) keeps its default.
+                for key, perm in values.items():
+                    if isinstance(perm, dict):
+                        merged[section].setdefault(key, {}).update(perm)
+            else:
+                merged[section].update(values)
     return merged
 
 def _check_rating_settings(body: RatingSettingsBody) -> dict:
@@ -1275,7 +1318,7 @@ def _may_edit(user, settings: dict, key: str) -> bool:
     if user.portal_role == "RSSO":
         return bool(perm.get("rsso"))
     if user.portal_role == "PSO":
-        return bool(perm.get("pso"))
+        return bool(perm.get("pso")) or (bool(perm.get("head")) and _is_office_head(user))
     return False
 
 # Field Awards categories. An activity rated for Field Awards belongs to exactly one.
@@ -1685,6 +1728,7 @@ def get_me(user=Depends(verify_session), db: Session = Depends(get_db)):
     """Return the current authenticated user's personnel record."""
     me = public_person(user)
     me["has_password"] = bool(user.password_hash)
+    me["is_office_head"] = _is_office_head(user)
     me.pop("sessions_valid_after", None)
     me["status"] = effective_status(me.get("status"), statuses_from_leaves(db, _manila_today()).get(me["id"]))
     return me
@@ -1710,8 +1754,11 @@ def get_personnel(user=Depends(verify_session), db: Session = Depends(get_db)):
     return people
 
 @app.post("/api/personnel")
-def add_personnel(staff: PersonnelBase, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+def add_personnel(staff: PersonnelBase, request: Request, user=Depends(verify_staff_manager), db: Session = Depends(get_db)):
     role = _clean_portal_role(staff.portal_role)
+    _guard_head_staff_change(user, staff.office)
+    if user.portal_role == "PSO":
+        role = "PSO"   # heads add PSO accounts only
     _guard_account_change(db, user, None, new_role=role)
     new_id = str(uuid.uuid4())
     try:
@@ -1734,11 +1781,14 @@ def add_personnel(staff: PersonnelBase, request: Request, user=Depends(verify_su
         raise server_error("Error creating staff", e)
 
 @app.put("/api/personnel/{id}")
-def update_personnel(id: str, staff: PersonnelBase, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+def update_personnel(id: str, staff: PersonnelBase, request: Request, user=Depends(verify_staff_manager), db: Session = Depends(get_db)):
     current = db.execute(text("SELECT * FROM personnel WHERE id = :id"), {"id": id}).fetchone()
     if not current:
         raise HTTPException(status_code=404, detail="Personnel record not found")
     role = _clean_portal_role(staff.portal_role)
+    _guard_head_staff_change(user, staff.office, current)
+    if user.portal_role == "PSO":
+        role = "PSO"
     _guard_account_change(db, user, current, new_role=role)
     try:
         result = db.execute(text("""
@@ -1768,9 +1818,14 @@ def update_personnel(id: str, staff: PersonnelBase, request: Request, user=Depen
         raise server_error("Error updating staff", e)
 
 @app.patch("/api/personnel/{id}/status")
-def update_status(id: str, body: StatusUpdate, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+def update_status(id: str, body: StatusUpdate, request: Request, user=Depends(verify_staff_manager), db: Session = Depends(get_db)):
     if body.status not in ["in-office", "wfh", "on-leave", "fieldwork"]:
         raise HTTPException(status_code=400, detail="Invalid status value")
+    if user.portal_role == "PSO":
+        target = db.execute(text("SELECT office, portal_role FROM personnel WHERE id = :id"), {"id": id}).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Personnel record not found")
+        _guard_head_staff_change(user, target.office, target)
     try:
         result = db.execute(
             text("UPDATE personnel SET status=:status WHERE id=:id"),
@@ -2496,8 +2551,10 @@ def set_pap_focal_persons(
     if regional and user.portal_role not in ("SuperAdmin", "RSSO"):
         raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can set the regional focal persons.")
     if user.portal_role == "PSO":
+        if not _is_office_head(user):
+            raise HTTPException(status_code=403, detail="Only the head of the office, RSSO or SuperAdmin can set focal persons.")
         if user.office != office:
-            raise HTTPException(status_code=403, detail="PSO accounts can only set focal persons for their own province.")
+            raise HTTPException(status_code=403, detail="Heads of office can only set focal persons for their own province.")
     elif user.portal_role not in ("SuperAdmin", "RSSO"):
         raise HTTPException(status_code=403, detail="Permission denied.")
     if not db.execute(text("SELECT id FROM paps WHERE id = :id"), {"id": pap_id}).fetchone():
@@ -3112,7 +3169,7 @@ def get_pap_fa_scores(pap_id: str, user=Depends(verify_session), db: Session = D
     if not pap:
         raise HTTPException(status_code=404, detail="PAP not found")
     if user.portal_role == "PSO":
-        if not _ratings_released(db, pap.year):
+        if not _ratings_released(db, pap.year) and not _is_office_head(user):
             raise HTTPException(status_code=403, detail="Ratings for this year haven't been released yet.")
         offices = [user.office] if user.office in PSO_OFFICES else []
     elif user.portal_role in ("RSSO", "SuperAdmin"):
@@ -3139,7 +3196,7 @@ def get_fa_ratings(year: int, period: str = "year", user=Depends(verify_session)
     if period not in ("year", "midyear"):
         raise HTTPException(status_code=400, detail="period must be year or midyear")
     if user.portal_role == "PSO":
-        if not _ratings_released(db, year):
+        if not _ratings_released(db, year) and not _is_office_head(user):
             raise HTTPException(status_code=403, detail="Ratings for this year haven't been released yet.")
         offices = [user.office] if user.office in PSO_OFFICES else []
     elif user.portal_role in ("RSSO", "SuperAdmin"):
@@ -3398,7 +3455,7 @@ def delete_link(id: str, request: Request, user=Depends(verify_superadmin), db: 
 # Leave & WFH Endpoints
 # ─────────────────────────────────────────────
 @app.get("/api/leaves")
-def get_leaves(user=Depends(verify_session), db: Session = Depends(get_db)):
+def get_leaves(user=Depends(verify_leave_user), db: Session = Depends(get_db)):
     """
     PSO accounts see only their own requests (the Leave page is for the regional office).
     Remarks can be personal (sick leave), so only the person and SuperAdmin/RSSO see them.
@@ -3423,7 +3480,7 @@ def get_leaves(user=Depends(verify_session), db: Session = Depends(get_db)):
     return leaves
 
 @app.post("/api/leaves")
-def add_leave(body: LeaveCreate, request: Request, user=Depends(verify_session), db: Session = Depends(get_db)):
+def add_leave(body: LeaveCreate, request: Request, user=Depends(verify_leave_user), db: Session = Depends(get_db)):
     new_id = str(uuid.uuid4())
     if user.portal_role != "SuperAdmin" and user.id != body.staff_id:
         raise HTTPException(status_code=403, detail="You can only submit leaves/schedules for yourself.")
@@ -3462,6 +3519,8 @@ def update_leave_status(id: str, body: LeaveStatusUpdate, request: Request, user
     To change a decision, delete the request and file it again.
     Staff status follows approved leaves automatically (see effective_status).
     """
+    if not _may_use_leave(user):
+        raise HTTPException(status_code=403, detail="The leave schedule is for SOCD only.")
     if body.status not in LEAVE_DECISIONS:
         raise HTTPException(status_code=400, detail="Status must be approved or denied.")
     row = db.execute(text("SELECT status, staff_id FROM leave_requests WHERE id = :id"), {"id": id}).fetchone()
@@ -3485,7 +3544,7 @@ def update_leave_status(id: str, body: LeaveStatusUpdate, request: Request, user
         raise server_error("Error updating status", e)
 
 @app.delete("/api/leaves/{id}")
-def delete_leave(id: str, request: Request, user=Depends(verify_session), db: Session = Depends(get_db)):
+def delete_leave(id: str, request: Request, user=Depends(verify_leave_user), db: Session = Depends(get_db)):
     row = db.execute(text("SELECT * FROM leave_requests WHERE id = :id"), {"id": id}).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Leave request not found")

@@ -20,10 +20,22 @@ import type { PortalRole } from "@/lib/types";
  * - regional: everyone except PSO (provincial) accounts
  * - ratings:  everyone except PSO accounts, and PSO accounts too once RSSO has
  *             released at least one year's ratings
+ *             (and heads of PSO offices, who see their province's ratings early)
+ * - socd:     SOCD staff and SuperAdmin
  * - admin:    SuperAdmin and RSSO only
  * - superadmin: SuperAdmin only
  */
-export type Access = "hidden" | "everyone" | "regional" | "ratings" | "admin" | "superadmin";
+export type Access = "hidden" | "everyone" | "regional" | "ratings" | "socd" | "admin" | "superadmin";
+
+/** Who is looking: what decides which modules they can open. */
+export type Viewer = {
+  role: PortalRole | null;
+  office?: string | null;
+  /** Head of a PSO office. */
+  isHead?: boolean;
+  /** Whether RSSO has released any year's ratings to PSO accounts. */
+  ratingsReleased?: boolean;
+};
 
 export type Module = {
   href: string;
@@ -44,7 +56,7 @@ export const MODULES: Module[] = [
   { href: "/directory", label: "Personnel Directory", icon: Users, access: "everyone", shortcut: true },
   { href: "/monitoring", label: "PAP Monitoring", icon: FileBarChart, access: "everyone", shortcut: true },
   { href: "/trainings", label: "Trainings", icon: GraduationCap, access: "regional", shortcut: true },
-  { href: "/leave", label: "Leave Schedule", icon: CalendarDays, access: "regional", shortcut: true },
+  { href: "/leave", label: "Leave Schedule", icon: CalendarDays, access: "socd", shortcut: true },
   { href: "/comms", label: "Comms & Announcements", icon: Megaphone, access: "everyone" },
   { href: "/links", label: "Links & Resources", icon: Link2, access: "regional" },
   // Field Awards ratings: RSSO/SuperAdmin always; PSO once a year is released.
@@ -53,18 +65,19 @@ export const MODULES: Module[] = [
   { href: "/activity", label: "Activity Log", icon: ShieldCheck, access: "superadmin", settings: true },
 ];
 
-/** ratingsReleased: whether RSSO has released any year's ratings to PSO accounts. */
-export function canOpen(access: Access, role: PortalRole | null, ratingsReleased = false): boolean {
+export function canOpen(access: Access, viewer: Viewer): boolean {
+  const { role } = viewer;
   if (access === "hidden") return false;
   if (access === "everyone") return true;
   if (access === "regional") return role !== "PSO";
-  if (access === "ratings") return role !== "PSO" || ratingsReleased;
+  if (access === "ratings") return role !== "PSO" || !!viewer.ratingsReleased || !!viewer.isHead;
+  if (access === "socd") return role === "SuperAdmin" || viewer.office === "SOCD";
   if (access === "superadmin") return role === "SuperAdmin";
   return role === "SuperAdmin" || role === "RSSO";
 }
 
-export function modulesFor(role: PortalRole | null, ratingsReleased = false): Module[] {
-  return MODULES.filter((m) => canOpen(m.access, role, ratingsReleased));
+export function modulesFor(viewer: Viewer): Module[] {
+  return MODULES.filter((m) => canOpen(m.access, viewer));
 }
 
 export function moduleFor(href: string): Module {

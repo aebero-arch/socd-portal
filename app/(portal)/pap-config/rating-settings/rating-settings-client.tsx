@@ -559,7 +559,7 @@ export default function RatingSettingsClient({
 
       <Section
         title="Who edits what"
-        lead="SuperAdmin can always edit everything. RSSO can turn switches off; only SuperAdmin can give RSSO a permission it doesn't have."
+        lead="SuperAdmin can always edit everything. A head of office (Chief Statistical Specialist or Officer-in-Charge) edits their own province where their column is on, even if PSO is off. RSSO can turn switches off; only SuperAdmin can give RSSO a permission it doesn't have."
       >
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
@@ -567,6 +567,9 @@ export default function RatingSettingsClient({
               <tr className="text-left font-mono text-[10px] uppercase tracking-wider text-ink-400 border-b border-border">
                 <th className="py-2 pr-3 font-medium">Input</th>
                 <th className="py-2 px-3 font-medium text-center">PSO (own province)</th>
+                <th className="py-2 px-3 font-medium text-center" title="Chief Statistical Specialist or Officer-in-Charge of a PSO office, for their own province">
+                  Head of office
+                </th>
                 <th className="py-2 px-3 font-medium text-center">RSSO</th>
                 <th className="py-2 pl-3 font-medium text-center">SuperAdmin</th>
               </tr>
@@ -588,6 +591,21 @@ export default function RatingSettingsClient({
                           setSettings((s) => ({
                             ...s,
                             permissions: { ...s.permissions, [key]: { ...s.permissions[key], pso: e.target.checked } },
+                          }))
+                        }
+                      />
+                    </td>
+                    <td className="py-2 px-3 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`Head of office may edit: ${label}`}
+                        checked={perm.pso || !!perm.head}
+                        disabled={disabled || perm.pso}
+                        title={perm.pso ? "On for all PSO accounts, heads included" : undefined}
+                        onChange={(e) =>
+                          setSettings((s) => ({
+                            ...s,
+                            permissions: { ...s.permissions, [key]: { ...s.permissions[key], head: e.target.checked } },
                           }))
                         }
                       />

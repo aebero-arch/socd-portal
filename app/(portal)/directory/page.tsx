@@ -21,12 +21,14 @@ export default async function DirectoryPage() {
   const staff: StaffMember[] = staffRes.data ?? [];
   const userRole: PortalRole | null = me?.portal_role ?? null;
   const userOffice: string | null = me?.office ?? null;
+  // Heads of PSO offices manage their own office's staff.
+  const isHead = !!me?.is_office_head;
 
   return (
     <div>
       <PageHeader title="Personnel Directory" />
 
-      <PersonnelDirectoryClient staff={staff} userRole={userRole} userOffice={userOffice} />
+      <PersonnelDirectoryClient staff={staff} userRole={userRole} userOffice={userOffice} isHead={isHead} />
     </div>
   );
 }
