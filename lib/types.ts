@@ -403,6 +403,8 @@ export type FaQuality = {
   topics?: string[];
   topics_total?: number;
   covered?: number[];
+  /** NR: no topics unticked yet, so all count as covered. */
+  default?: boolean;
   entry?: "percent" | "count";
   error_pct?: number;
   error_count?: number | null;

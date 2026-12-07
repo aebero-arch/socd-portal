@@ -137,7 +137,7 @@ export function FaBreakdownDialog({
           <Row label="Actual end date">{t.actual ? date(t.actual) : "not submitted"}</Row>
           {t.status === "rated" && (
             <Row label="Days late">
-              {t.days_late} {t.day_count === "working" ? "working" : "calendar"} day{t.days_late === 1 ? "" : "s"}
+              {t.days_late} calendar day{t.days_late === 1 ? "" : "s"}
               {t.day_count === "working" && t.days_skipped ? ` (${t.days_skipped} weekend/holiday days skipped)` : ""}
               {t.extension ? ", counted from the extension" : ""}
             </Row>

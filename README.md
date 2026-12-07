@@ -121,10 +121,12 @@ band, topics or error rate, then the round's four components, weights and score,
 and the PAP's score for that province).
 
 The calculation (`_fa_compute` in `backend/main.py`):
-- Timeliness: days late from the due end date (or approved extension) to the actual
-  end date → the NR or DF scale. Past due and not submitted → "not submitted"
+- Timeliness: calendar days late from the due end date (or approved extension) to
+  the actual end date → the NR or DF scale. (Working days and holidays are kept for
+  deadlines worked out from a date of conduct, e.g. CBMS, coming later.) Past due and not submitted → "not submitted"
   points (0), and quality 0.
-- Quality: NR topics covered → topic points; DF error rate (or count ÷ workload) →
+- Quality: NR topics covered → topic points (a submitted report counts every topic
+  as covered until RSSO unticks the missing ones); DF error rate (or count ÷ workload) →
   error bands, upper limits inclusive.
 - Round (PAP + period, per province) = Σ points × weight ÷ (5 × Σ weights) × 100,
   using the NR/DF weights (10/20/20/50). A missing NR or DF scores 0 (strict).

@@ -211,8 +211,15 @@ export default function RatingSettingsClient({
   }
 
   function setTopics(topics: string[]) {
-    // topic_points has one entry per number covered, from none to all.
-    const points = Array.from({ length: topics.length + 1 }, (_, i) => h.topic_points[i] ?? 0);
+    // topic_points has one entry per number covered, from none to all. "All" keeps its
+    // points when topics are added or removed; new in-between counts copy the one below.
+    const old = h.topic_points;
+    const allPoints = old[old.length - 1] ?? 5;
+    const points = Array.from({ length: topics.length + 1 }, (_, i) => {
+      if (i === topics.length) return allPoints;
+      if (i < old.length - 1) return old[i];
+      return old[Math.max(0, old.length - 2)] ?? 0;
+    });
     setHousehold({ nr_topics: topics, topic_points: points });
   }
 
@@ -237,26 +244,9 @@ export default function RatingSettingsClient({
       )}
 
       <Section title="General" lead="Applies to every rating in this year.">
-        <Field label="Counting days late">
-          <div className="flex flex-wrap gap-4 text-sm">
-            {(["calendar", "working"] as const).map((v) => (
-              <label key={v} className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="radio"
-                  name="day_count"
-                  checked={g.day_count === v}
-                  disabled={disabled}
-                  onChange={() => setGeneral({ day_count: v })}
-                />
-                {v === "calendar" ? "Calendar days" : "Working days (skip weekends and the holidays below)"}
-              </label>
-            ))}
-          </div>
-        </Field>
-
         <Field
           label="Holidays"
-          hint="Used for every deadline in this year when counting working days, for all PAPs and categories."
+          hint="For deadlines counted in working days, such as a CBMS narrative report due 15 working days after the date of conduct (coming with the CBMS rules). Household surveys have set deadlines and count days late in calendar days."
         >
           <div className="space-y-1.5">
             {g.holidays.length === 0 && <p className="text-xs text-ink-400">No holidays added yet.</p>}
@@ -408,7 +398,7 @@ export default function RatingSettingsClient({
           </div>
         </Field>
 
-        <Field label="NR quality: topics covered → points" hint="A report with no topics covered scores the same as not submitting.">
+        <Field label="NR quality: topics covered → points" hint="Every submitted report starts with all topics covered; RSSO unticks the missing ones. Check the points again after adding or removing a topic.">
           <div className="flex flex-wrap gap-4 text-sm">
             {h.topic_points
               .map((p, i) => ({ p, i }))

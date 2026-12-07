@@ -399,7 +399,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
                   <label className={labelCls}>Topics covered in the narrative report</label>
                   {topics !== null && canTopics && (
                     <button type="button" onClick={() => setTopics(null)} className="text-[10px] text-ink-400 hover:text-accent cursor-pointer">
-                      Not checked yet
+                      Reset to all covered
                     </button>
                   )}
                 </div>
@@ -412,10 +412,11 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
                       <input
                         type="checkbox"
                         className="mt-0.5"
-                        checked={!!topics?.includes(i)}
+                        checked={topics === null || topics.includes(i)}
                         disabled={!canTopics}
                         onChange={(e) => {
-                          const cur = topics ?? [];
+                          // Unticking starts from "all covered" (the default).
+                          const cur = topics ?? topicNames.map((_, j) => j);
                           setTopics(e.target.checked ? [...cur, i].sort((a, b) => a - b) : cur.filter((x) => x !== i));
                         }}
                       />
@@ -425,7 +426,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
                 </div>
                 <p className="mt-1 text-[11px] text-ink-400">
                   {topics === null
-                    ? "Not checked yet."
+                    ? "All covered (default). Untick any topic the report is missing."
                     : `${topics.length} of ${topicNames.length} covered.`}
                   {!canTopics && " Your account can't change this."}
                 </p>

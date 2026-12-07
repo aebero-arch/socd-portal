@@ -108,6 +108,9 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
 `backend/main.py` → `_fa_compute` (+ `_score_activity`, `_days_late`, `_scale_points`, `_error_points`, `_fa_data`), GET `/api/paps/{pap_id}/fa-scores`, GET `/api/fa-ratings/{year}?period=year|midyear`; UI `monitoring/[papId]/fa-score.tsx`
 
 - Statuses: rated / pending (not due, or quality not entered) / not_submitted (past due).
+- Household days late are always calendar days; `general.day_count` is no longer shown
+  or used. Holidays stay for CBMS deadlines (N working days after the date of conduct).
+- NR `nr_topics` null = all topics covered (default); RSSO unticks to record gaps.
 - Points recompute on every request; nothing is stored.
 - `general.apply_pcw` (default False) multiplies by the class multiplier.
 

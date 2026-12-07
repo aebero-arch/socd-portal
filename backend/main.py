@@ -2920,9 +2920,11 @@ def _score_activity(act, sub, settings, workload_total, today):
     due = ext or deadline
     actual = _to_date(sub.actual_submission) if sub and sub.actual_submission else None
 
-    t = {"due": _iso(deadline), "extension": _iso(ext), "actual": _iso(actual), "day_count": g.get("day_count", "calendar")}
+    # Household deliverables have set deadlines: days late are calendar days. (Working days
+    # and holidays are for deadlines worked out from a date of conduct, e.g. CBMS.)
+    t = {"due": _iso(deadline), "extension": _iso(ext), "actual": _iso(actual), "day_count": "calendar"}
     if actual:
-        days, skipped = _days_late(due, actual, g)
+        days, skipped = _days_late(due, actual, {"day_count": "calendar"})
         pts, band = _scale_points(scale, days)
         t.update(status="rated", points=pts, days_late=days, days_skipped=skipped, band=band)
     elif due and today > due:
@@ -2944,13 +2946,14 @@ def _score_activity(act, sub, settings, workload_total, today):
             except (ValueError, TypeError):
                 covered = None
         q.update(topics_total=len(names), topics=names)
-        if covered is None:
-            q.update(status="pending", points=None, band="topics not checked yet")
-        else:
-            n = len(covered)
-            tp = h["topic_points"]
-            q.update(status="rated", points=float(tp[n] if n < len(tp) else tp[-1]), covered=covered,
-                     band=f"{n} of {len(names)} topics")
+        # A submitted report covers every topic unless RSSO unticks some.
+        default = covered is None
+        if default:
+            covered = list(range(len(names)))
+        n = len(covered)
+        tp = h["topic_points"]
+        q.update(status="rated", points=float(tp[n] if n < len(tp) else tp[-1]), covered=covered, default=default,
+                 band=f"{n} of {len(names)} topics" + (" (all, by default)" if default else ""))
     else:
         entry = h.get("error_entry", "percent")
         pct = None
