@@ -1,6 +1,7 @@
 "use client";
 
-import { Check, X } from "lucide-react";
+import Link from "next/link";
+import { BookOpen, Check, X } from "lucide-react";
 import { Dialog } from "@/components/dialog";
 import { fmtDateRange, fmtNum, periodLabel } from "@/lib/types";
 import type { FaActivityScore, FaQuality, FaRound, FaTimeliness, PapActivity, PapFaScores } from "@/lib/types";
@@ -103,12 +104,15 @@ export function FaBreakdownDialog({
   office,
   scores,
   sampleLabel,
+  year,
   onClose,
 }: {
   activity: PapActivity;
   office: string;
   scores: PapFaScores;
   sampleLabel: string;
+  /** The PAP's year, for the link to its formulas. */
+  year: number;
   onClose: () => void;
 }) {
   const score = scores.activities[activity.id]?.[office];
@@ -232,6 +236,13 @@ export function FaBreakdownDialog({
             </span>
           </section>
         )}
+
+        <Link
+          href={`/ratings/how?year=${year}`}
+          className="inline-flex items-center gap-1.5 text-xs font-mono text-ink-400 hover:text-accent"
+        >
+          <BookOpen size={13} /> How ratings are computed
+        </Link>
       </div>
     </Dialog>
   );

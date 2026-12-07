@@ -3149,10 +3149,37 @@ def get_fa_ratings(year: int, period: str = "year", user=Depends(verify_session)
     if not offices:
         return {"year": year, "period": period, "provinces": {}}
     result = _fa_compute(db, year, offices=offices, period_filter=None if period == "year" else "midyear")
+    # Provincial focal persons (main only, not alternates): the plain average of the
+    # scores of the PAPs they handle in their province. PAP weights are not used.
+    # Regional focal persons get their own rating later.
+    focal_rows = db.execute(text(FOCAL_SELECT + " JOIN paps p ON p.id = fp.pap_id WHERE p.year = :y AND fp.focal_id IS NOT NULL"),
+                            {"y": year}).fetchall()
+    focal = {}
+    for r in focal_rows:
+        if r.office not in offices:
+            continue
+        pap = next((x for x in result["provinces"][r.office]["paps"] if x["pap_id"] == r.pap_id), None)
+        if pap is None:
+            continue   # the PAP has no Household rounds (or none in this review period)
+        entry = focal.setdefault((r.focal_id, r.office), {
+            "focal_id": r.focal_id, "focal_name": r.focal_name, "office": r.office, "paps": [],
+        })
+        entry["paps"].append({"pap_id": r.pap_id, "pap_name": pap["pap_name"], "score": pap["score"]})
+    focal_list = []
+    for e in focal.values():
+        scores = [x["score"] for x in e["paps"] if x["score"] is not None]
+        e["paps"].sort(key=lambda x: (x["pap_name"] or "").lower())
+        e["average"] = sum(scores) / len(scores) if scores else None
+        focal_list.append(e)
+    focal_list.sort(key=lambda e: (e["office"], (e["focal_name"] or "").lower()))
     return {"year": year, "period": period, "provinces": result["provinces"], "rounds": result["rounds"],
+            "focal_persons": focal_list,
             "settings": {"decimals": result["settings"]["general"]["decimals"],
                          "apply_pcw": result["settings"]["general"].get("apply_pcw", False),
-                         "cap_100": result["settings"]["general"].get("cap_100", True)}}
+                         "cap_100": result["settings"]["general"].get("cap_100", True),
+                         "midyear_end_month": result["settings"]["general"].get("midyear_end_month", 6),
+                         "category_weights": result["settings"]["general"].get("category_weights", {"Household": 100}),
+                         "unfinished_rounds": result["settings"]["general"].get("unfinished_rounds", "leave_out")}}
 
 @app.put("/api/rating-settings/{year}/lock")
 def set_year_lock(year: int, body: YearLockUpdate, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):

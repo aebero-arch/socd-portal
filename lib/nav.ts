@@ -47,8 +47,8 @@ export const MODULES: Module[] = [
   { href: "/leave", label: "Leave Schedule", icon: CalendarDays, access: "regional", shortcut: true },
   { href: "/comms", label: "Comms & Announcements", icon: Megaphone, access: "everyone" },
   { href: "/links", label: "Links & Resources", icon: Link2, access: "regional" },
-  // Hidden until the Field Awards ratings are built (the old ratings were retired in Dec 2026).
-  { href: "/ratings", label: "PAP Ratings", icon: Award, access: "hidden" },
+  // Field Awards ratings: RSSO/SuperAdmin always; PSO once a year is released.
+  { href: "/ratings", label: "PAP Ratings", icon: Award, access: "ratings" },
   { href: "/pap-config", label: "PAP Configuration", icon: Settings2, access: "admin", settings: true },
   { href: "/activity", label: "Activity Log", icon: ShieldCheck, access: "superadmin", settings: true },
 ];

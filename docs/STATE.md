@@ -104,6 +104,12 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
   by the UI; domain/regional ratings are out of scope. Rows whose period lost its tags stay but are ignored. Saving is locked
   with the year.
 
+### PAP Ratings page
+`app/(portal)/ratings/page.tsx` (GET `/api/fa-ratings/{year}?period=`), `app/(portal)/ratings/how/page.tsx` (from `getRatingSettings`); nav access "ratings".
+- `focal_persons`: main provincial focal persons from `pap_focal_persons`, average of
+  the PAP scores in their province (equal weights); PAPs with no Household rounds in
+  the period are left out.
+
 ### General settings added with the tabs
 - `general.category_weights` (total 100; Household 100 until other categories have
   rules) → `provinces[o].overall`, categories without a rating left out.

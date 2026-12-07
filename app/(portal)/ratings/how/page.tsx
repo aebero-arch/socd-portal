@@ -1,0 +1,259 @@
+import Link from "next/link";
+import { ChevronRight } from "lucide-react";
+import type { ReactNode } from "react";
+import { requireAccess } from "@/lib/access";
+import PageHeader from "@/components/page-header";
+import YearSelect from "@/components/year-select";
+import { getRatingSettings } from "@/lib/rating-settings-actions";
+import { FA_CATEGORIES, fmtNum, pickYear } from "@/lib/types";
+import type { TimelinessScale } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+export const metadata = {
+  title: "How ratings are computed — SOCD Portal",
+  description: "The Field Awards formulas, scales, bands and weights for a year, from its Rating Settings.",
+};
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+interface Props {
+  searchParams: Promise<{ year?: string }>;
+}
+
+function Section({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border border-border bg-surface p-5 space-y-3">
+      <h2 className="font-display font-semibold text-base text-ink">
+        {n}. {title}
+      </h2>
+      <div className="space-y-3 text-sm text-ink-700 leading-relaxed">{children}</div>
+    </section>
+  );
+}
+
+function Formula({ children }: { children: ReactNode }) {
+  return <p className="rounded-md bg-ink/[0.03] border border-border px-3 py-2 font-mono text-xs text-ink">{children}</p>;
+}
+
+const th = "py-1.5 pr-4 text-left font-mono text-[10px] uppercase tracking-wider text-ink-400 font-medium";
+const td = "py-1.5 pr-4 border-t border-border/50";
+
+function ScaleTable({ scale }: { scale: TimelinessScale }) {
+  const rows = scale.bands.map((b, i) => {
+    const low = i === 0 ? 0 : scale.bands[i - 1].max_days_late + 1;
+    const label =
+      b.max_days_late === 0 ? "On time (0 days late)" : low === b.max_days_late ? `${low} day${low === 1 ? "" : "s"} late` : `${low}–${b.max_days_late} days late`;
+    return [label, b.points] as const;
+  });
+  const last = scale.bands[scale.bands.length - 1]?.max_days_late ?? 0;
+  return (
+    <table className="text-sm">
+      <thead>
+        <tr>
+          <th className={th}>Submitted</th>
+          <th className={th}>Points</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(([label, pts]) => (
+          <tr key={label}>
+            <td className={td}>{label}</td>
+            <td className={`${td} font-mono`}>{fmtNum(pts)}</td>
+          </tr>
+        ))}
+        <tr>
+          <td className={td}>More than {last} days late</td>
+          <td className={`${td} font-mono`}>{fmtNum(scale.later_points)}</td>
+        </tr>
+        <tr>
+          <td className={td}>Not submitted (past due)</td>
+          <td className={`${td} font-mono`}>{fmtNum(scale.not_submitted_points)}</td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
+export default async function HowRatingsPage({ searchParams }: Props) {
+  await requireAccess("/ratings");
+  const { year: yearParam } = await searchParams;
+  const year = pickYear(yearParam, new Date().getFullYear());
+  const thisYear = new Date().getFullYear();
+  const info = await getRatingSettings(year);
+
+  return (
+    <div className="space-y-5 max-w-4xl">
+      <nav className="flex items-center gap-1 text-xs font-mono text-ink-400">
+        <Link href={`/ratings?year=${year}`} className="hover:text-accent">
+          PAP Ratings
+        </Link>
+        <ChevronRight size={12} />
+        <span className="text-ink">How ratings are computed</span>
+      </nav>
+      <PageHeader
+        title={`How ${year} ratings are computed`}
+        actions={<YearSelect years={[thisYear - 1, thisYear, thisYear + 1]} value={year} basePath="/ratings/how" />}
+      />
+      {!info ? (
+        <div className="border border-border rounded-xl bg-surface p-10 text-center text-sm text-ink-400">
+          The settings couldn&apos;t be loaded. Please refresh the page.
+        </div>
+      ) : (
+        <Explained year={year} info={info} />
+      )}
+    </div>
+  );
+}
+
+function Explained({ year, info }: { year: number; info: NonNullable<Awaited<ReturnType<typeof getRatingSettings>>> }) {
+  const { general: g, household: h } = info.settings;
+  const w = h.weights;
+  const cw = { Household: 100, ...(g.category_weights ?? {}) } as Record<string, number>;
+  const cutoff = g.midyear_end_month ?? 6;
+  const tp = h.topic_points;
+  const n = h.nr_topics.length;
+
+  return (
+    <>
+      <p className="text-sm text-ink-700">
+        This page is built from the {year} Rating Settings{info.saved ? "" : " (not saved yet for this year, so these are carried over or the defaults)"}
+        {info.locked ? `, which are locked` : ""}. Field Awards ratings currently cover Household surveys; Agri,
+        Establishment, Censuses and CBMS follow when their rules are set.
+      </p>
+
+      <Section n={1} title="Timeliness of each deliverable (0–5 points)">
+        <p>
+          Days late are <strong>calendar days</strong> from the due end date to the actual end date. An approved
+          extension replaces the due end date.
+          {g.extension_cap != null
+            ? ` A submission after the original due date under an extension gets at most ${fmtNum(g.extension_cap)} points.`
+            : " A submission by an approved extension gets full points."}
+        </p>
+        <div className="grid gap-6 sm:grid-cols-2">
+          <div>
+            <p className="font-medium text-ink mb-1">Narrative Report (NR)</p>
+            <ScaleTable scale={h.nr_timeliness} />
+          </div>
+          <div>
+            <p className="font-medium text-ink mb-1">Data Files (DF)</p>
+            <ScaleTable scale={h.df_timeliness} />
+          </div>
+        </div>
+      </Section>
+
+      <Section n={2} title="Quality of each deliverable (0–5 points)">
+        <p className="font-medium text-ink">Narrative Report: topics covered</p>
+        <ol className="list-decimal pl-5">
+          {h.nr_topics.map((t, i) => (
+            <li key={i}>{t}</li>
+          ))}
+        </ol>
+        <p>
+          A submitted report counts every topic as covered until RSSO unticks the missing ones. Points by topics
+          covered:{" "}
+          {tp
+            .map((p, i) => `${i === n ? `all ${i}` : i === 0 ? "none" : i} → ${fmtNum(p)}`)
+            .reverse()
+            .join(", ")}
+          .
+        </p>
+        <p className="font-medium text-ink pt-1">Data Files: share of samples with errors</p>
+        <p>
+          {h.error_entry === "count"
+            ? "Entered as the number of samples with errors; the rate = that number ÷ the period's workload × 100."
+            : "Entered as a percentage of samples with errors."}{" "}
+          Upper limits are inclusive.
+        </p>
+        <table className="text-sm">
+          <thead>
+            <tr>
+              <th className={th}>Error rate</th>
+              <th className={th}>Points</th>
+            </tr>
+          </thead>
+          <tbody>
+            {h.error_bands.map((b, i) => (
+              <tr key={i}>
+                <td className={td}>{b.max_pct === 0 ? "No errors (0%)" : `Up to ${fmtNum(b.max_pct)}%`}</td>
+                <td className={`${td} font-mono`}>{fmtNum(b.points)}</td>
+              </tr>
+            ))}
+            <tr>
+              <td className={td}>Above {fmtNum(h.error_bands[h.error_bands.length - 1]?.max_pct ?? 0)}%</td>
+              <td className={`${td} font-mono`}>{fmtNum(h.above_points)}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>A deliverable past due and not submitted scores 0 for quality too.</p>
+      </Section>
+
+      <Section n={3} title="Round score (per province)">
+        <p>
+          A round is one PAP&apos;s Narrative Report and Data Files for one month or quarter (or once for a one-time
+          PAP). Its four components are weighted:
+        </p>
+        <Formula>
+          Round % = (NR timeliness × {fmtNum(w.tnr)} + NR quality × {fmtNum(w.qlnr)} + DF timeliness × {fmtNum(w.tdf)} + DF
+          quality × {fmtNum(w.qldf)}) ÷ (5 × {fmtNum(w.tnr + w.qlnr + w.tdf + w.qldf)}) × 100
+        </Formula>
+        <p>
+          {h.missing_output === "strict"
+            ? "If a round has no Narrative Report or no Data Files tagged, the missing part scores 0."
+            : "If a round has no Narrative Report or no Data Files tagged, the missing part is left out and the weights of the rest are used."}{" "}
+          {g.unfinished_rounds === "zero"
+            ? "A part still waiting for a score (not yet due, or quality not yet entered) counts as 0."
+            : "A round is scored once every part has points; until then it is left out."}
+        </p>
+      </Section>
+
+      <Section n={4} title="PAP score and Household rating (per province)">
+        <Formula>PAP score % = average of the PAP&apos;s scored rounds (each round counts equally)</Formula>
+        <Formula>Household % = Σ (PAP score × PAP weight) ÷ Σ PAP weights</Formula>
+        <p>
+          PAP weights are set in Rating Settings → Household and add up to 100. PAPs without a score or a weight are
+          left out.
+          {g.apply_pcw
+            ? " The Household rating is then multiplied by the province class weight (PCW)."
+            : " The province class weight (PCW) is off, so each province's rating is its own score."}
+          {g.cap_100 ? " No rating goes above 100%." : ""}
+        </p>
+      </Section>
+
+      <Section n={5} title="Overall Field Awards rating (per province)">
+        <Formula>
+          Overall % = Σ (category rating × category weight) ÷ Σ weights of the categories that have a rating
+        </Formula>
+        <table className="text-sm">
+          <thead>
+            <tr>
+              <th className={th}>Category</th>
+              <th className={th}>Weight</th>
+            </tr>
+          </thead>
+          <tbody>
+            {FA_CATEGORIES.map((c) => (
+              <tr key={c}>
+                <td className={td}>{c}</td>
+                <td className={`${td} font-mono`}>{fmtNum(cw[c] ?? 0)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Section>
+
+      <Section n={6} title="Focal persons">
+        <Formula>Focal person % = average of the scores of the PAPs they handle in their province (equal weights)</Formula>
+        <p>Only main provincial focal persons are rated, not alternates. Regional focal persons will have their own rating.</p>
+      </Section>
+
+      <Section n={7} title="Review periods">
+        <p>
+          <strong>Mid-year</strong> covers January to {MONTHS[cutoff - 1]}: monthly rounds up to {MONTHS[cutoff - 1]},
+          quarterly rounds whose quarter ends by then, and one-time deliverables due by the end of {MONTHS[cutoff - 1]}.{" "}
+          <strong>Year-end</strong> covers the whole year.
+        </p>
+      </Section>
+    </>
+  );
+}

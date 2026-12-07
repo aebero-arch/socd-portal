@@ -111,6 +111,18 @@ each PAP's rounds, with amber for a round missing its NR or DF. Survey domain (t
 regional side of the PSA matrix) is set aside for now. The import template's FA
 Output and Monitoring Only columns set the tags. Copying a year copies the weights.
 
+### PAP Ratings page
+
+**PAP Ratings** (sidebar; RSSO/SuperAdmin always, PSO once RSSO releases the year,
+own province only) shows, for **Mid-year** (January to the cut-off month) or
+**Year-end**: each province's overall Field Awards rating and category ratings;
+per province, each PAP's weight, score, rounds rated and share of the Household
+rating; and each provincial focal person's rating, the plain average of the PAP
+scores they handle (alternates aren't rated; regional focal persons come later).
+**How ratings are computed** (`/ratings/how?year=`) spells out the year's
+formulas, scales, bands and weights from its Rating Settings; the breakdown panel
+links to it.
+
 ### Field Awards points and calculation
 
 PAP Monitoring's province tab shows **FA Timeliness** and **FA Quality** for each

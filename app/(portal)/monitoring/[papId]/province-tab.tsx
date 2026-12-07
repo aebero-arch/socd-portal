@@ -936,6 +936,7 @@ export default function ProvinceTab({
           office={office}
           scores={faScores}
           sampleLabel={workload?.settings.sample_label ?? "samples"}
+          year={pap.year}
           onClose={() => setBreakdownAct(null)}
         />
       )}

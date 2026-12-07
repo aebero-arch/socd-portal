@@ -470,3 +470,42 @@ export function fmtNum(n: number | null | undefined, decimals = 2): string {
   if (n == null) return "—";
   return String(Number(n.toFixed(decimals)));
 }
+
+/** A province's Field Awards ratings for a review period. */
+export type FaProvinceRating = {
+  paps: FaPapScore[];
+  /** Household rating before PCW and the cap (%). */
+  base: number | null;
+  pcw: number | null;
+  class: string | null;
+  /** Household rating (%). */
+  rating: number | null;
+  capped: boolean;
+  categories: Record<string, number | null>;
+  /** Overall Field Awards rating: category ratings weighted by category weights (%). */
+  overall: number | null;
+};
+
+export type FaFocalRating = {
+  focal_id: string;
+  focal_name: string | null;
+  office: string;
+  paps: { pap_id: string; pap_name: string; score: number | null }[];
+  /** Plain average of the PAP scores (%). */
+  average: number | null;
+};
+
+export type FaRatingsReport = {
+  year: number;
+  period: "year" | "midyear";
+  provinces: Record<string, FaProvinceRating>;
+  focal_persons: FaFocalRating[];
+  settings: {
+    decimals: number;
+    apply_pcw: boolean;
+    cap_100: boolean;
+    midyear_end_month: number;
+    category_weights: Record<string, number>;
+    unfinished_rounds: "leave_out" | "zero";
+  };
+};
