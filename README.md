@@ -111,6 +111,30 @@ each PAP's rounds, with amber for a round missing its NR or DF. Survey domain (t
 regional side of the PSA matrix) is set aside for now. The import template's FA
 Output and Monitoring Only columns set the tags. Copying a year copies the weights.
 
+### Field Awards points and calculation
+
+PAP Monitoring's province tab shows **FA Timeliness** and **FA Quality** for each
+Household Narrative Report and Data Files deliverable: points from 5 down to 0, or
+"…" until it can be rated. Hover for a one-line summary; click for the full
+computation (due date or extension, days late in calendar or working days, the
+band, topics or error rate, then the round's four components, weights and score,
+and the PAP's score for that province).
+
+The calculation (`_fa_compute` in `backend/main.py`):
+- Timeliness: days late from the due end date (or approved extension) to the actual
+  end date → the NR or DF scale. Past due and not submitted → "not submitted"
+  points (0), and quality 0.
+- Quality: NR topics covered → topic points; DF error rate (or count ÷ workload) →
+  error bands, upper limits inclusive.
+- Round (PAP + period, per province) = Σ points × weight ÷ (5 × Σ weights) × 100,
+  using the NR/DF weights (10/20/20/50). A missing NR or DF scores 0 (strict).
+  A round is scored once every component has points.
+- PAP score = average of its scored rounds. Province Household rating = weighted
+  average of PAP scores by PAP weight; × PCW only if switched on (off by default);
+  capped at 100%. Mid-year uses January–June (Q1–Q2, one-time due by June 30).
+- `GET /api/paps/{id}/fa-scores` (per deliverable) and `GET /api/fa-ratings/{year}?period=year|midyear`
+  (per province). PSO sees only their province, and only once the year is released.
+
 ### Field Awards score inputs
 
 In a province's edit form, a deliverable rated for Field Awards has a **Field

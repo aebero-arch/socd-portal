@@ -104,6 +104,13 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
   by the UI; domain/regional ratings are out of scope. Rows whose period lost its tags stay but are ignored. Saving is locked
   with the year.
 
+### Calculation
+`backend/main.py` → `_fa_compute` (+ `_score_activity`, `_days_late`, `_scale_points`, `_error_points`, `_fa_data`), GET `/api/paps/{pap_id}/fa-scores`, GET `/api/fa-ratings/{year}?period=year|midyear`; UI `monitoring/[papId]/fa-score.tsx`
+
+- Statuses: rated / pending (not due, or quality not entered) / not_submitted (past due).
+- Points recompute on every request; nothing is stored.
+- `general.apply_pcw` (default False) multiplies by the class multiplier.
+
 ### Score inputs
 `backend/main.py` → `pap_submissions.nr_topics` (JSON list of topic positions), `df_error_pct`, `df_error_count`, `extension_date`; checked in `upsert_submission`
 

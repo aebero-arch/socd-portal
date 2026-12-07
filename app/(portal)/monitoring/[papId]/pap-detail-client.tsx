@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { Globe, UserRound, UserCog } from "lucide-react";
-import type { FocalAssignment, Pap, PapActivity, PapSubmission, PapWorkload, PortalRole, RatingSettings, StaffOption } from "@/lib/types";
+import type { FocalAssignment, Pap, PapActivity, PapFaScores, PapSubmission, PapWorkload, PortalRole, RatingSettings, StaffOption } from "@/lib/types";
+import { getPapFaScores } from "@/lib/fa-actions";
 import { PSO_OFFICES, REGIONAL_FOCAL } from "@/lib/types";
 import FocalPersonsModal from "../../pap-config/focal-persons-modal";
 import AllProvincesTab from "./all-provinces-tab";
@@ -27,6 +28,8 @@ interface Props {
   ratingSettings: RatingSettings | null;
   /** Workload settings and every province's figures; null if they couldn't be loaded. */
   initialWorkload: PapWorkload | null;
+  /** Field Awards points; null when not shown (PSO before release) or not loaded. */
+  initialFaScores: PapFaScores | null;
 }
 
 export default function PapDetailClient({
@@ -42,6 +45,7 @@ export default function PapDetailClient({
   locked,
   ratingSettings,
   initialWorkload,
+  initialFaScores,
 }: Props) {
   const isRSSO         = userRole === "RSSO" || userRole === "SuperAdmin";
   const isPSO          = userRole === "PSO";
@@ -57,6 +61,9 @@ export default function PapDetailClient({
   const [submissions,  setSubmissions]  = useState<PapSubmission[]>(initialSubmissions);
   const [focal,        setFocal]        = useState<FocalAssignment[]>(initialFocal);
   const [workload,     setWorkload]     = useState<PapWorkload | null>(initialWorkload);
+  const [faScores,     setFaScores]     = useState<PapFaScores | null>(initialFaScores);
+  // Points depend on submissions, scores and workload: reload them after any save.
+  const refreshFaScores = async () => setFaScores(await getPapFaScores(pap.id));
   // Which focal persons dialog is open: a province's (from its tab) or the regional pair.
   const [editingFocal, setEditingFocal] = useState<null | "province" | "regional">(null);
   const regional = focal.find((f) => f.office === REGIONAL_FOCAL);
@@ -187,7 +194,12 @@ export default function PapDetailClient({
           ratingSettings={ratingSettings}
           userOffice={userOffice}
           workload={workload}
-          onWorkloadChange={setWorkload}
+          onWorkloadChange={(w) => {
+            setWorkload(w);
+            void refreshFaScores();
+          }}
+          faScores={faScores}
+          onScoresStale={refreshFaScores}
           onActivitiesChange={setActivities}
           onSubmissionsChange={setSubmissions}
         />

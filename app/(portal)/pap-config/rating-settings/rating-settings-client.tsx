@@ -323,6 +323,17 @@ export default function RatingSettingsClient({
               No rating above 100%, as the manual says
             </label>
           </Field>
+          <Field label="Province class weight (PCW)">
+            <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={!!g.apply_pcw}
+                disabled={disabled}
+                onChange={(e) => setGeneral({ apply_pcw: e.target.checked })}
+              />
+              Multiply provincial ratings by the class weight below (PSA awards style)
+            </label>
+          </Field>
         </div>
       </Section>
 
@@ -491,7 +502,10 @@ export default function RatingSettingsClient({
           </div>
         </Field>
 
-        <Field label="Province classes" hint="Provincial ratings are multiplied by the province's class weight (PCW).">
+        <Field
+          label="Province classes"
+          hint="Used only when the PCW switch under General is on: provincial ratings are then multiplied by the province's class weight."
+        >
           <div className="space-y-1.5">
             {h.classes.map((c, i) => (
               <div key={i} className="flex flex-wrap items-center gap-2 text-sm">

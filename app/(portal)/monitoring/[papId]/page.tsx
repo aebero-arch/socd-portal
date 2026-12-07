@@ -14,6 +14,7 @@ import { getStaffOptions } from "../../pap-config/actions";
 import { getReleasedYears } from "@/lib/rating-release";
 import { getRatingSettings } from "@/lib/rating-settings-actions";
 import { getPapWorkload } from "@/lib/workload-actions";
+import { getPapFaScores } from "@/lib/fa-actions";
 import PapDetailClient from "./pap-detail-client";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +26,7 @@ interface Props {
 export default async function PapDetailPage({ params }: Props) {
   const { papId } = await params;
 
-  const [pap, profile, initialActivities, allPaps, initialSubmissions, focal, staff, releasedYears, workload] = await Promise.all([
+  const [pap, profile, initialActivities, allPaps, initialSubmissions, focal, staff, releasedYears, workload, faScores] = await Promise.all([
     getPap(papId),
     getMyProfile(),
     getActivities(papId),
@@ -35,6 +36,7 @@ export default async function PapDetailPage({ params }: Props) {
     getStaffOptions(),
     getReleasedYears(),
     getPapWorkload(papId),
+    getPapFaScores(papId),
   ]);
 
   if (!pap) notFound();
@@ -69,6 +71,7 @@ export default async function PapDetailPage({ params }: Props) {
         locked={!!ratingSettings?.locked}
         ratingSettings={ratingSettings?.settings ?? null}
         initialWorkload={workload}
+        initialFaScores={faScores}
       />
     </div>
   );

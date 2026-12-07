@@ -6,11 +6,12 @@ import {
   Filter,
   RefreshCw, Edit2, CalendarDays, Calculator, Construction, Lock,
 } from "lucide-react";
-import type { Pap, PapActivity, PapSubmission, PapWorkload, PortalRole, RatingSettings } from "@/lib/types";
+import type { Pap, PapActivity, PapFaScores, PapSubmission, PapWorkload, PortalRole, RatingSettings } from "@/lib/types";
 import { fmtDateRange, mayEdit, parseTopics, periodOf, workloadFor } from "@/lib/types";
 import { upsertSubmission, getActivities, getSubmissions } from "@/lib/monitoring-actions";
 import ResponseRateCalculator from "./response-rate-calculator";
 import WorkloadPanel, { workloadRate } from "./workload-panel";
+import { FaBreakdownDialog, FaPointsCell } from "./fa-score";
 import { Dialog, DialogActions, FormError } from "@/components/dialog";
 import { RatingTypeBadges } from "@/components/rating-type";
 import { useSaveStatus } from "@/lib/form-status";
@@ -548,6 +549,9 @@ interface Props {
   userOffice: string | null;
   workload: PapWorkload | null;
   onWorkloadChange: (data: PapWorkload) => void;
+  /** Field Awards points; null when not shown or not loaded. */
+  faScores: PapFaScores | null;
+  onScoresStale: () => void;
   onActivitiesChange: (acts: PapActivity[]) => void;
   onSubmissionsChange: (subs: PapSubmission[]) => void;
 }
@@ -564,6 +568,8 @@ export default function ProvinceTab({
   userOffice,
   workload,
   onWorkloadChange,
+  faScores,
+  onScoresStale,
   onActivitiesChange,
   onSubmissionsChange,
 }: Props) {
@@ -574,6 +580,7 @@ export default function ProvinceTab({
 
   const isRSSO = userRole === "RSSO" || userRole === "SuperAdmin";
   const workloadOn = !!workload?.settings.enabled;
+  const [breakdownAct, setBreakdownAct] = useState<PapActivity | null>(null);
   const canEditWorkload =
     mayEdit(userRole, ratingSettings, "workload") && (userRole !== "PSO" || userOffice === office);
   // IPCR column switch: RSSO/SuperAdmin only, so PSO accounts never see the IPCR column.
@@ -618,6 +625,7 @@ export default function ProvinceTab({
     if (!result.success) throw new Error(result.error);
     const freshSubs = await getSubmissions(pap.id);
     onSubmissionsChange(freshSubs);
+    onScoresStale();
   }
 
   const displayed = activities.filter((a) => {
@@ -633,7 +641,8 @@ export default function ProvinceTab({
   // Field Awards ratings come first; IPCR ratings are a later release, so their
   // column is off unless switched on. Both are empty until the criteria are added.
   const ratingHeaders = [
-    "Field Awards Rating",
+    "FA Timeliness",
+    "FA Quality",
     ...(showIpcr ? ["IPCR Rating"] : []),
   ];
   const headers = showRatings ? [...baseHeaders, ...ratingHeaders, ""] : [...baseHeaders, ""];
@@ -711,12 +720,12 @@ export default function ProvinceTab({
       )}
 
       {showRatings && (
-        <div role="note" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+        <div role="note" className="flex items-start gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs text-ink-400">
           <Construction size={14} className="mt-0.5 shrink-0" />
           <span>
-            Ratings are under construction. The Field Awards criteria are being set up
-            {showIpcr ? ", and IPCR ratings will follow in a later release" : ""}. The rating
-            column{showIpcr ? "s stay" : " stays"} empty until then.
+            Field Awards points run from 5 (best) to 0 for Household Narrative Reports and Data Files. Hover a number
+            for a summary, or click it for the full computation. &ldquo;…&rdquo; means not rated yet.
+            {showIpcr ? " IPCR ratings will follow in a later release." : ""}
           </span>
         </div>
       )}
@@ -859,9 +868,17 @@ export default function ProvinceTab({
                           {/* Ratings: RSSO always, PSO once released. Empty until the criteria are added. */}
                           {showRatings && (
                             <>
-                              <td className="px-3 py-3">
-                                <PendingRating applies={act.rate_field_awards} label="Field Awards" monitoringOnly={act.monitoring_only} />
-                              </td>
+                              {(["timeliness", "quality"] as const).map((kind) => (
+                                <td key={kind} className="px-3 py-3 text-center">
+                                  <FaPointsCell
+                                    score={faScores?.activities[act.id]?.[office]}
+                                    kind={kind}
+                                    monitoringOnly={act.monitoring_only}
+                                    ratedForFa={act.rate_field_awards}
+                                    onOpen={() => setBreakdownAct(act)}
+                                  />
+                                </td>
+                              ))}
                               {showIpcr && (
                                 <td className="px-3 py-3">
                                   <PendingRating applies={act.rate_ipcr} label="IPCR" monitoringOnly={act.monitoring_only} />
@@ -910,6 +927,15 @@ export default function ProvinceTab({
           settings={ratingSettings}
           onClose={() => setEditingAct(null)}
           onSave={(patch) => handleSave(editingAct.id, patch)}
+        />
+      )}
+      {breakdownAct && faScores && (
+        <FaBreakdownDialog
+          activity={breakdownAct}
+          office={office}
+          scores={faScores}
+          sampleLabel={workload?.settings.sample_label ?? "samples"}
+          onClose={() => setBreakdownAct(null)}
         />
       )}
     </div>

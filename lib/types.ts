@@ -327,6 +327,8 @@ export type RatingSettings = {
     holidays: { date: string; name: string }[];
     decimals: number;
     cap_100: boolean;
+    /** Multiply provincial ratings by the province class weight (PSA awards style). Off by default. */
+    apply_pcw?: boolean;
   };
   household: {
     weights: { tnr: number; qlnr: number; tdf: number; qldf: number };
@@ -375,4 +377,84 @@ export function mayEdit(role: PortalRole | null, settings: RatingSettings | null
   if (role === "RSSO") return perm.rsso;
   if (role === "PSO") return perm.pso;
   return false;
+}
+
+// ── Field Awards scores (calculated by the API) ──────────────────────────────
+export type FaStatus = "rated" | "pending" | "not_submitted";
+
+export type FaTimeliness = {
+  status: FaStatus;
+  points: number | null;
+  due: string | null;
+  extension: string | null;
+  actual: string | null;
+  day_count: "calendar" | "working";
+  days_late?: number;
+  /** Weekend days and holidays skipped when counting working days. */
+  days_skipped?: number;
+  band: string;
+};
+
+export type FaQuality = {
+  status: FaStatus;
+  points: number | null;
+  kind: "topics" | "errors";
+  band: string;
+  topics?: string[];
+  topics_total?: number;
+  covered?: number[];
+  entry?: "percent" | "count";
+  error_pct?: number;
+  error_count?: number | null;
+  workload?: number | null;
+};
+
+/** One deliverable in one province: points, or why there are none. */
+export type FaActivityScore =
+  | { timeliness: FaTimeliness; quality: FaQuality }
+  | { status: "no_rules"; category: string }
+  | { status: "untagged" };
+
+export type FaRoundPart = {
+  output: "NR" | "DF";
+  component: "timeliness" | "quality";
+  weight: number;
+  points: number | null;
+  /** The round has no deliverable for this output (strict rule: scores 0). */
+  missing?: boolean;
+};
+
+export type FaRound = {
+  pap_id: string;
+  period: string;
+  parts: FaRoundPart[];
+  status: "rated" | "pending";
+  /** Round score in %, null until every part has points. */
+  score: number | null;
+};
+
+export type FaPapScore = {
+  pap_id: string;
+  pap_name: string;
+  weight: number | null;
+  score: number | null;
+  rounds_rated: number;
+  rounds_total: number;
+};
+
+export type PapFaScores = {
+  pap_id: string;
+  /** activity id → province → score */
+  activities: Record<string, Record<string, FaActivityScore>>;
+  /** province → rounds of this PAP */
+  rounds: Record<string, FaRound[]>;
+  /** province → this PAP's score */
+  paps: Record<string, FaPapScore | null>;
+  settings: { decimals: number; weights: { tnr: number; qlnr: number; tdf: number; qldf: number }; missing_output: string };
+};
+
+/** A number shown with the year's decimal places (trailing zeros dropped). */
+export function fmtNum(n: number | null | undefined, decimals = 2): string {
+  if (n == null) return "—";
+  return String(Number(n.toFixed(decimals)));
 }

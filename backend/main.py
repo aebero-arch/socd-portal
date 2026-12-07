@@ -1030,6 +1030,9 @@ DEFAULT_RATING_SETTINGS = {
         "holidays": [],               # [{"date": "YYYY-MM-DD", "name": "..."}]
         "decimals": 2,
         "cap_100": True,
+        # Multiply provincial ratings by the province class weight (PCW) as the PSA
+        # awards matrix does. Off: ratings are each province's own score.
+        "apply_pcw": False,
     },
     "household": {
         "weights": {"tnr": 10, "qlnr": 20, "tdf": 20, "qldf": 50},
@@ -1124,6 +1127,7 @@ class GeneralSettings(BaseModel):
     holidays: List[Holiday] = Field(max_length=100)
     decimals: int = Field(ge=0, le=4)
     cap_100: bool
+    apply_pcw: bool = False
 
 class RatingWeights(BaseModel):
     tnr: float = Field(ge=0, le=100)
@@ -2825,6 +2829,290 @@ def save_pap_workload(pap_id: str, office: str, body: WorkloadUpdate, request: R
         raise server_error("Error saving the workload", e)
     audit(db, "workload.saved", actor=user, target=f"{pap_id} {office}", request=request)
     return get_pap_workload(pap_id, user, db)
+
+# ─────────────────────────────────────────────
+# Field Awards calculation (Household). Everything rated comes from here: points per
+# deliverable and province, round scores, PAP scores and the province's Household
+# rating. Rules and their order are written out in the design doc.
+# ─────────────────────────────────────────────
+MIDYEAR_PERIODS = {"January", "February", "March", "April", "May", "June", "Q1", "Q2"}
+
+def _iso(d):
+    return d.isoformat() if d else None
+
+def _days_late(due: date, actual: date, general: dict):
+    """Days from the due date to the actual date (0 if on or before it). Working days skip
+    weekends and the year's holidays. Returns (days, days_skipped)."""
+    if actual <= due:
+        return 0, 0
+    if general.get("day_count") != "working":
+        return (actual - due).days, 0
+    holidays = {h["date"] if isinstance(h["date"], str) else h["date"].isoformat() for h in general.get("holidays", [])}
+    days = skipped = 0
+    d = due + timedelta(days=1)
+    while d <= actual:
+        if d.weekday() >= 5 or d.isoformat() in holidays:
+            skipped += 1
+        else:
+            days += 1
+        d += timedelta(days=1)
+    return days, skipped
+
+def _scale_points(scale: dict, days: int):
+    for i, b in enumerate(scale["bands"]):
+        if days <= b["max_days_late"]:
+            low = scale["bands"][i - 1]["max_days_late"] + 1 if i else 0
+            label = "on time" if b["max_days_late"] == 0 else (
+                f"{low}–{b['max_days_late']} days late" if low != b["max_days_late"] else f"{low} day{'s' if low != 1 else ''} late")
+            return float(b["points"]), label
+    last = scale["bands"][-1]["max_days_late"] if scale["bands"] else 0
+    return float(scale["later_points"]), f"more than {last} days late"
+
+def _error_points(h: dict, pct: float):
+    bands = h["error_bands"]
+    for i, b in enumerate(bands):
+        if pct <= b["max_pct"]:
+            label = "no errors" if b["max_pct"] == 0 else f"up to {b['max_pct']:g}%"
+            return float(b["points"]), label
+    return float(h["above_points"]), f"above {bands[-1]['max_pct']:g}%" if bands else "any errors"
+
+def _fa_data(db, year: int, pap_ids=None):
+    """Loads what the calculation needs for a year (or some of its PAPs)."""
+    where = "p.year = :y" + (" AND p.id IN :ids" if pap_ids else "")
+    params = {"y": year}
+    if pap_ids:
+        params["ids"] = tuple(pap_ids)
+    stmt = text(f"""
+        SELECT pm.id, pm.pap_id, pm.activity_type, pm.quarter, pm.month, pm.output_deliverable, pm.deadline,
+               pm.rate_field_awards, pm.fa_category, pm.fa_output, pm.monitoring_only
+        FROM pap_monitoring pm JOIN paps p ON p.id = pm.pap_id WHERE {where}
+    """)
+    if pap_ids:
+        stmt = stmt.bindparams(bindparam("ids", expanding=True))
+        params["ids"] = list(pap_ids)
+    acts = db.execute(stmt, params).fetchall()
+    act_ids = [a.id for a in acts]
+    subs = {}
+    if act_ids:
+        rows = db.execute(text("""
+            SELECT pap_monitoring_id, office, actual_submission, nr_topics, df_error_pct, df_error_count, extension_date
+            FROM pap_submissions WHERE pap_monitoring_id IN :ids
+        """).bindparams(bindparam("ids", expanding=True)), {"ids": act_ids}).fetchall()
+        subs = {(r.pap_monitoring_id, r.office): r for r in rows}
+    pstmt = text(f"SELECT p.id, p.name, p.fa_weight, p.workload_enabled, p.workload_uniform FROM paps p WHERE {where}")
+    if pap_ids:
+        pstmt = pstmt.bindparams(bindparam("ids", expanding=True))
+    paps = {r.id: r for r in db.execute(pstmt, params).fetchall()}
+    wl = {}
+    if paps:
+        for r in db.execute(text("SELECT pap_id, office, period, workload FROM pap_workload WHERE pap_id IN :ids")
+                            .bindparams(bindparam("ids", expanding=True)), {"ids": list(paps)}).fetchall():
+            wl[(r.pap_id, r.office, r.period)] = r.workload
+    return acts, subs, paps, wl
+
+def _score_activity(act, sub, settings, workload_total, today):
+    """Timeliness and quality points for one Household NR/DF deliverable in one province."""
+    g, h = settings["general"], settings["household"]
+    kind = act.fa_output
+    scale = h["nr_timeliness"] if kind == "NR" else h["df_timeliness"]
+    deadline = _to_date(act.deadline)
+    ext = _to_date(sub.extension_date) if sub and sub.extension_date else None
+    due = ext or deadline
+    actual = _to_date(sub.actual_submission) if sub and sub.actual_submission else None
+
+    t = {"due": _iso(deadline), "extension": _iso(ext), "actual": _iso(actual), "day_count": g.get("day_count", "calendar")}
+    if actual:
+        days, skipped = _days_late(due, actual, g)
+        pts, band = _scale_points(scale, days)
+        t.update(status="rated", points=pts, days_late=days, days_skipped=skipped, band=band)
+    elif due and today > due:
+        t.update(status="not_submitted", points=float(scale["not_submitted_points"]), band="not submitted")
+    else:
+        t.update(status="pending", points=None, band="not due yet")
+
+    q = {"kind": "topics" if kind == "NR" else "errors"}
+    if t["status"] == "not_submitted":
+        q.update(status="not_submitted", points=0.0, band="not submitted")
+    elif t["status"] == "pending":
+        q.update(status="pending", points=None, band="not submitted yet")
+    elif kind == "NR":
+        names = h["nr_topics"]
+        covered = None
+        if sub and sub.nr_topics is not None:
+            try:
+                covered = [i for i in json.loads(sub.nr_topics) if isinstance(i, int) and 0 <= i < len(names)]
+            except (ValueError, TypeError):
+                covered = None
+        q.update(topics_total=len(names), topics=names)
+        if covered is None:
+            q.update(status="pending", points=None, band="topics not checked yet")
+        else:
+            n = len(covered)
+            tp = h["topic_points"]
+            q.update(status="rated", points=float(tp[n] if n < len(tp) else tp[-1]), covered=covered,
+                     band=f"{n} of {len(names)} topics")
+    else:
+        entry = h.get("error_entry", "percent")
+        pct = None
+        q.update(entry=entry)
+        if entry == "count":
+            count = sub.df_error_count if sub else None
+            q.update(error_count=count, workload=workload_total)
+            if count is not None and workload_total:
+                pct = count / workload_total * 100
+            elif count is not None:
+                q.update(status="pending", points=None, band="workload needed to work out the rate")
+        else:
+            pct = float(sub.df_error_pct) if sub and sub.df_error_pct is not None else None
+        if pct is not None:
+            pts, band = _error_points(h, pct)
+            q.update(status="rated", points=pts, error_pct=round(pct, 4), band=band)
+        elif "status" not in q:
+            q.update(status="pending", points=None, band="error rate not entered yet")
+    return {"timeliness": t, "quality": q}
+
+def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
+    """The whole Household calculation for a year (optionally some PAPs, some provinces,
+    and only mid-year periods). Returns activities, rounds, PAP scores and province ratings."""
+    settings = _rating_settings(db, year)["settings"]
+    h, g = settings["household"], settings["general"]
+    w = h["weights"]
+    today = _manila_today()
+    acts, subs, paps, wl = _fa_data(db, year, pap_ids)
+    offices = offices or list(PSO_OFFICES)
+
+    activities = {}
+    rounds = {}   # (pap_id, period) -> {"NR": act, "DF": act}
+    for a in acts:
+        if not a.rate_field_awards or a.monitoring_only:
+            continue
+        if a.fa_category != "Household":
+            activities[a.id] = {o: {"status": "no_rules", "category": a.fa_category} for o in offices}
+            continue
+        if not a.fa_output:
+            activities[a.id] = {o: {"status": "untagged"} for o in offices}
+            continue
+        period = _period_of(a.activity_type, a.quarter, a.month)
+        rounds.setdefault((a.pap_id, period), {})[a.fa_output] = a
+        pap = paps.get(a.pap_id)
+        per_office = {}
+        for o in offices:
+            total = None
+            if pap and pap.workload_enabled:
+                total = wl.get((a.pap_id, o, "all" if pap.workload_uniform else period))
+            per_office[o] = _score_activity(a, subs.get((a.id, o)), settings, total, today)
+        activities[a.id] = per_office
+
+    weight_keys = (("NR", "timeliness", "tnr"), ("NR", "quality", "qlnr"), ("DF", "timeliness", "tdf"), ("DF", "quality", "qldf"))
+    round_out = {o: [] for o in offices}
+    pap_scores = {o: {} for o in offices}
+    order = {p: i for i, p in enumerate(PERIOD_ORDER)}
+    for (pap_id, period), outs in sorted(rounds.items(), key=lambda kv: (kv[0][0], order.get(kv[0][1], 99))):
+        if period_filter == "midyear":
+            if period == "one-time":
+                due = min((_to_date(x.deadline) for x in outs.values()), default=None)
+                if not due or due > date(year, 6, 30):
+                    continue
+            elif period not in MIDYEAR_PERIODS:
+                continue
+        for o in offices:
+            parts, pending = [], False
+            for out, comp, key in weight_keys:
+                act = outs.get(out)
+                if act is None:
+                    if h.get("missing_output", "strict") == "strict":
+                        parts.append({"output": out, "component": comp, "weight": w[key], "points": 0.0, "missing": True})
+                    continue
+                r = activities[act.id][o][comp]
+                if r["points"] is None:
+                    pending = True
+                parts.append({"output": out, "component": comp, "weight": w[key], "points": r["points"]})
+            used = sum(p["weight"] for p in parts)
+            score = None
+            if not pending and used:
+                score = sum(p["points"] * p["weight"] for p in parts) / (5 * used) * 100
+            round_out[o].append({"pap_id": pap_id, "period": period, "parts": parts,
+                                 "status": "pending" if pending else "rated", "score": score})
+            if score is not None:
+                pap_scores[o].setdefault(pap_id, []).append(score)
+
+    multipliers = {c["code"]: c["multiplier"] for c in h["classes"]}
+    provinces = {}
+    for o in offices:
+        pap_list, num, den = [], 0.0, 0.0
+        for pap_id, pap in paps.items():
+            o_rounds = [r for r in round_out[o] if r["pap_id"] == pap_id]
+            if not o_rounds:
+                continue
+            scores = pap_scores[o].get(pap_id, [])
+            score = sum(scores) / len(scores) if scores else None
+            weight = float(pap.fa_weight) if pap.fa_weight is not None else None
+            pap_list.append({"pap_id": pap_id, "pap_name": pap.name, "weight": weight, "score": score,
+                             "rounds_rated": len(scores), "rounds_total": len(o_rounds)})
+            if score is not None and weight:
+                num += score * weight
+                den += weight
+        base = num / den if den else None
+        cls = h["province_class"].get(o)
+        pcw = multipliers.get(cls, 1.0) if g.get("apply_pcw") else 1.0
+        rating = base * pcw if base is not None else None
+        capped = False
+        if rating is not None and g.get("cap_100", True) and rating > 100:
+            rating, capped = 100.0, True
+        provinces[o] = {"paps": sorted(pap_list, key=lambda x: x["pap_name"].lower()), "base": base,
+                        "pcw": pcw if g.get("apply_pcw") else None, "class": cls, "rating": rating,
+                        "capped": capped, "weights_counted": den}
+    return {"settings": settings, "activities": activities, "rounds": round_out, "provinces": provinces}
+
+@app.get("/api/paps/{pap_id}/fa-scores")
+def get_pap_fa_scores(pap_id: str, user=Depends(verify_session), db: Session = Depends(get_db)):
+    """Field Awards points per deliverable and province, and the PAP's round scores.
+    RSSO/SuperAdmin always; PSO (own province) once the year's ratings are released."""
+    pap = db.execute(text("SELECT id, year FROM paps WHERE id = :id"), {"id": pap_id}).fetchone()
+    if not pap:
+        raise HTTPException(status_code=404, detail="PAP not found")
+    if user.portal_role == "PSO":
+        if not _ratings_released(db, pap.year):
+            raise HTTPException(status_code=403, detail="Ratings for this year haven't been released yet.")
+        offices = [user.office] if user.office in PSO_OFFICES else []
+    elif user.portal_role in ("RSSO", "SuperAdmin"):
+        offices = list(PSO_OFFICES)
+    else:
+        raise HTTPException(status_code=403, detail="Not allowed.")
+    if not offices:
+        return {"pap_id": pap_id, "activities": {}, "rounds": {}, "paps": {}}
+    result = _fa_compute(db, pap.year, pap_ids=[pap_id], offices=offices)
+    return {
+        "pap_id": pap_id,
+        "activities": result["activities"],
+        "rounds": result["rounds"],
+        "paps": {o: next((p for p in result["provinces"][o]["paps"] if p["pap_id"] == pap_id), None) for o in offices},
+        "settings": {"decimals": result["settings"]["general"]["decimals"],
+                     "weights": result["settings"]["household"]["weights"],
+                     "missing_output": result["settings"]["household"]["missing_output"]},
+    }
+
+@app.get("/api/fa-ratings/{year}")
+def get_fa_ratings(year: int, period: str = "year", user=Depends(verify_session), db: Session = Depends(get_db)):
+    """Each province's Field Awards Household rating for the year or mid-year (Jan–Jun)."""
+    year = _clean_year(year)
+    if period not in ("year", "midyear"):
+        raise HTTPException(status_code=400, detail="period must be year or midyear")
+    if user.portal_role == "PSO":
+        if not _ratings_released(db, year):
+            raise HTTPException(status_code=403, detail="Ratings for this year haven't been released yet.")
+        offices = [user.office] if user.office in PSO_OFFICES else []
+    elif user.portal_role in ("RSSO", "SuperAdmin"):
+        offices = list(PSO_OFFICES)
+    else:
+        raise HTTPException(status_code=403, detail="Not allowed.")
+    if not offices:
+        return {"year": year, "period": period, "provinces": {}}
+    result = _fa_compute(db, year, offices=offices, period_filter=None if period == "year" else "midyear")
+    return {"year": year, "period": period, "provinces": result["provinces"], "rounds": result["rounds"],
+            "settings": {"decimals": result["settings"]["general"]["decimals"],
+                         "apply_pcw": result["settings"]["general"].get("apply_pcw", False),
+                         "cap_100": result["settings"]["general"].get("cap_100", True)}}
 
 @app.put("/api/rating-settings/{year}/lock")
 def set_year_lock(year: int, body: YearLockUpdate, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
