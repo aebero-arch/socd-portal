@@ -12,6 +12,7 @@ import {
 import type { Pap, PortalRole, ActivityType, PapActivity, FocalAssignment, StaffOption, RatingType } from "@/lib/types";
 import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, matchFaOutput, ratingTypeProblem, fmtDateRange, REGIONAL_FOCAL, papCoverage } from "@/lib/types";
 import CoveragePicker from "@/components/coverage-picker";
+import ConfirmDeleteDialog from "@/components/confirm-delete";
 import type { SurveyDomain } from "@/lib/types";
 import { RatingTypePicker, RatingTypeBadges } from "@/components/rating-type";
 import SortableList from "@/components/sortable-list";
@@ -1622,6 +1623,8 @@ type PapDialog =
   | { kind: "focal"; pap: PapWithDetails }
   | { kind: "import"; pap: PapWithDetails }
   | { kind: "importYear" }
+  | { kind: "deletePap"; pap: PapWithDetails }
+  | { kind: "deleteActivity"; activity: PapActivity; papName: string }
   | { kind: "copy"; fromYear: number; toYear: number; sourcePaps: Pap[]; targetPaps: Pap[] };
 export default function PapConfigClient({ year, initialPaps, userRole, initialFocal, staff, locked }: Props) {
   const [copying, setCopying] = useState(false);
@@ -1691,7 +1694,6 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
     });
   }
 
-  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [pageNotice, setPageNotice] = useState<string | null>(null);
 
@@ -1733,33 +1735,16 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
   const visibleIds = visiblePaps.map((p) => p.id);
   const anyOpen = visibleIds.some((id) => expandedPaps[id]);
 
-  async function handleDeletePap(id: string, name: string) {
-    if (!confirm(`Delete "${name}" and all its deliverables? This cannot be undone.`)) return;
-    setDeletingId(id);
-    setPageError(null);
-    const res = await deletePap(id);
-    setDeletingId(null);
-    if (res.success) {
-      setPaps((prev) => prev.filter((p) => p.id !== id));
-    } else {
-      setPageError(res.error || "Failed to delete PAP.");
-    }
+  // Deleting opens a guarded dialog: read what is lost, tick the statements, type "DELETE <name>".
+  function handleDeletePap(id: string) {
+    const pap = paps.find((p) => p.id === id);
+    if (pap) setDialog({ kind: "deletePap", pap });
   }
 
-  async function handleDeleteActivity(actId: string, papId: string) {
-    if (!confirm("Delete this activity? All submissions will also be deleted.")) return;
-    const res = await deleteActivity(actId);
-    if (res.success) {
-      setPaps((prev) =>
-        prev.map((p) =>
-          p.id === papId
-            ? { ...p, activities: p.activities.filter((a) => a.id !== actId) }
-            : p
-        )
-      );
-    } else {
-      alert(res.error || "Failed to delete activity.");
-    }
+  function handleDeleteActivity(actId: string, papId: string) {
+    const pap = paps.find((p) => p.id === papId);
+    const activity = pap?.activities.find((a) => a.id === actId);
+    if (pap && activity) setDialog({ kind: "deleteActivity", activity, papName: pap.name });
   }
 
   /**
@@ -2101,12 +2086,11 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                       Monitoring <ChevronRight size={12} />
                     </a>
                     <button
-                      onClick={() => handleDeletePap(pap.id, pap.name)}
-                      disabled={deletingId === pap.id}
+                      onClick={() => handleDeletePap(pap.id)}
                       className="p-1.5 text-ink-400 hover:text-red-500 hover:bg-red-50 rounded-md transition-all cursor-pointer"
                       title="Delete PAP"
                     >
-                      {deletingId === pap.id ? <Loader2 size={15} className="animate-spin" /> : <Trash2 size={15} />}
+                      <Trash2 size={15} />
                     </button>
                   </div>
                 </div>
@@ -2386,6 +2370,57 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
           </section>
           ))}
         </div>
+      )}
+
+      {dialog?.kind === "deletePap" && (
+        <ConfirmDeleteDialog
+          title="Delete PAP"
+          name={dialog.pap.name}
+          consequences={[
+            `${dialog.pap.name} (${dialog.pap.year}) and all ${dialog.pap.activities.length} of its deliverables.`,
+            "Every province's actual dates, extensions, score inputs and workload for this PAP.",
+            "Its focal persons, Field Awards weights and change history.",
+          ]}
+          checks={[
+            `I understand all ${dialog.pap.activities.length} deliverables and every province's entries for this PAP will be deleted.`,
+            `I've checked this is the ${dialog.pap.year} PAP I mean to delete, not another year's copy.`,
+          ]}
+          onConfirm={() => deletePap(dialog.pap.id)}
+          onClose={close}
+          onDeleted={() => {
+            const id = dialog.pap.id;
+            setPaps((prev) => prev.filter((p) => p.id !== id));
+            setPageError(null);
+          }}
+        />
+      )}
+
+      {dialog?.kind === "deleteActivity" && (
+        <ConfirmDeleteDialog
+          title="Delete deliverable"
+          name={dialog.activity.output_deliverable}
+          consequences={[
+            `"${dialog.activity.output_deliverable}" from ${dialog.papName} (${
+              dialog.activity.activity_type === "monthly"
+                ? getActivityMonth(dialog.activity)
+                : dialog.activity.activity_type === "quarterly"
+                  ? getActivityQuarter(dialog.activity)
+                  : "one-time"
+            }, due ${fmtDateRange(dialog.activity.start_date, dialog.activity.deadline)}).`,
+            "Every province's actual dates, extensions and score inputs for it.",
+          ]}
+          checks={[
+            "I understand every province's entries for this deliverable will be deleted, and its round's ratings will change.",
+          ]}
+          onConfirm={() => deleteActivity(dialog.activity.id)}
+          onClose={close}
+          onDeleted={() => {
+            const { id, pap_id } = dialog.activity;
+            setPaps((prev) =>
+              prev.map((p) => (p.id === pap_id ? { ...p, activities: p.activities.filter((a) => a.id !== id) } : p))
+            );
+          }}
+        />
       )}
 
       {dialog?.kind === "addPap" && (

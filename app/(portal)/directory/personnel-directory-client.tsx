@@ -8,6 +8,7 @@ import { OFFICES, isOfficeHead } from "@/lib/types";
 import StaffModal from "./staff-modal";
 import type { EditDialog } from "@/components/dialog";
 import { updateStaffStatus, deleteStaff, addStaff } from "./actions";
+import ConfirmDeleteDialog from "@/components/confirm-delete";
 import * as XLSX from "xlsx";
 
 function parseImportedData(file: File): Promise<any[][]> {
@@ -97,7 +98,7 @@ interface ContactRowProps {
 function ContactRow({ staff, onEdit, isSuperAdmin, canManage, showActions }: ContactRowProps) {
   const [status, setStatus] = useState(staff.status);
   const [isUpdating, setIsUpdating] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const router = useRouter();
 
   const handleStatusChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -112,21 +113,11 @@ function ContactRow({ staff, onEdit, isSuperAdmin, canManage, showActions }: Con
     }
   };
 
-  const handleDelete = async () => {
-    if (window.confirm(`Are you sure you want to remove ${staff.name} from the directory?`)) {
-      setIsDeleting(true);
-      const result = await deleteStaff(staff.id);
-      setIsDeleting(false);
-      if (result.success) {
-        router.refresh();
-      } else {
-        alert(result.error || "Failed to delete staff member");
-      }
-    }
-  };
+  // Deleting opens a guarded dialog: read what is lost, tick the statements, type "DELETE <name>".
+  const handleDelete = () => setConfirmingDelete(true);
 
   return (
-    <tr className={`group border-b border-border last:border-0 hover:bg-accent-50/30 transition-colors ${isDeleting ? "opacity-50 pointer-events-none" : ""}`}>
+    <tr className="group border-b border-border last:border-0 hover:bg-accent-50/30 transition-colors">
       <td className="py-3 pl-4 pr-6">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-full bg-ink text-white flex items-center justify-center text-[11px] font-mono shrink-0">
@@ -210,11 +201,27 @@ function ContactRow({ staff, onEdit, isSuperAdmin, canManage, showActions }: Con
               <button
                 onClick={handleDelete}
                 title="Delete Staff Member"
-                disabled={isDeleting}
-                className="p-1 text-ink-400 hover:text-red-500 hover:bg-red-50/50 rounded transition-colors cursor-pointer disabled:opacity-50"
+                className="p-1 text-ink-400 hover:text-red-500 hover:bg-red-50/50 rounded transition-colors cursor-pointer"
               >
-                {isDeleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                <Trash2 size={14} />
               </button>
+            )}
+            {confirmingDelete && (
+              <ConfirmDeleteDialog
+                title="Delete staff account"
+                name={staff.name}
+                consequences={[
+                  `${staff.name}'s account (${staff.email}${staff.office ? `, ${staff.office}` : ""}).`,
+                  "They can no longer sign in, and they leave the directory.",
+                ]}
+                checks={[
+                  `I've checked this is the right person: ${staff.name}, ${staff.email}.`,
+                  "I understand that if they only moved office or changed position, editing their record is enough.",
+                ]}
+                onConfirm={() => deleteStaff(staff.id)}
+                onClose={() => setConfirmingDelete(false)}
+                onDeleted={() => router.refresh()}
+              />
             )}
           </div>
         </td>
