@@ -2,7 +2,7 @@
 
 import { Fragment } from "react";
 import { DELIVERABLE_LABEL, deliverableState, todayInManila, type DeliverableState } from "@/lib/deliverable";
-import { PSO_OFFICES } from "@/lib/types";
+import { PSO_OFFICES, dueFor, provinceOf } from "@/lib/types";
 import type { FocalAssignment, PapActivity, PapSubmission } from "@/lib/types";
 import { CheckCircle2, Clock, MinusCircle, CalendarDays } from "lucide-react";
 
@@ -17,6 +17,7 @@ const PROVINCE_SHORT: Record<string, string> = {
   "Davao Oriental":  "DO",
   "Davao de Oro":    "DDO",
   "Davao Occidental":"DOcc",
+  "Davao City":      "DC",
 };
 
 interface SubGroup {
@@ -166,6 +167,8 @@ interface Props {
   activities: PapActivity[];
   submissions: PapSubmission[];
   focal: FocalAssignment[];
+  /** Provinces and domains the PAP covers (default: the five provinces). */
+  offices?: string[];
   onSelectProvince: (office: string) => void;
 }
 
@@ -210,7 +213,7 @@ function StatusChip({
   );
 }
 
-export default function AllProvincesTab({ activities, submissions, focal, onSelectProvince }: Props) {
+export default function AllProvincesTab({ activities, submissions, focal, offices = PSO_OFFICES, onSelectProvince }: Props) {
   const today = todayInManila();
   const subMap = new Map<string, PapSubmission>();
   for (const s of submissions) {
@@ -244,8 +247,9 @@ export default function AllProvincesTab({ activities, submissions, focal, onSele
             <th className="px-3 py-3 text-left font-mono text-[10px] uppercase tracking-wider text-ink-400 whitespace-nowrap">
               Deadline
             </th>
-            {PSO_OFFICES.map((office) => {
-              const a = focal.find((f) => f.office === office);
+            {offices.map((office) => {
+              // A domain (Davao City) shares its province's focal persons.
+              const a = focal.find((f) => f.office === provinceOf(office));
               return (
                 <th
                   key={office}
@@ -269,7 +273,7 @@ export default function AllProvincesTab({ activities, submissions, focal, onSele
           <tbody key={cat.key} className="divide-y divide-border/50">
             {/* Level 1 Category Header: Monthly, Quarterly, One-Time */}
             <tr className={`${cat.colorClass} border-t-2 border-border font-display`}>
-              <td colSpan={3 + PSO_OFFICES.length} className="px-4 py-2 font-bold text-xs uppercase tracking-wider">
+              <td colSpan={3 + offices.length} className="px-4 py-2 font-bold text-xs uppercase tracking-wider">
                 {cat.title}
               </td>
             </tr>
@@ -279,7 +283,7 @@ export default function AllProvincesTab({ activities, submissions, focal, onSele
               <Fragment key={subGroup.key}>
                 {cat.key !== "one-time" && (
                   <tr className="bg-ink/[0.02] border-t border-border/70">
-                    <td colSpan={3 + PSO_OFFICES.length} className="px-4 py-1.5">
+                    <td colSpan={3 + offices.length} className="px-4 py-1.5">
                       <div className="flex items-center gap-2">
                         <CalendarDays size={12} className="text-accent" />
                         <span className="font-mono font-semibold text-xs text-ink-700">
@@ -325,12 +329,14 @@ export default function AllProvincesTab({ activities, submissions, focal, onSele
                       </td>
 
                       {/* Province status chips */}
-                      {PSO_OFFICES.map((office) => {
+                      {offices.map((office) => {
                         const sub = subMap.get(`${act.id}__${office}`);
+                        // The province's own due end date, if RSSO set one.
+                        const due = dueFor(act, sub);
                         return (
                           <td key={office} className="px-3 py-3 text-center">
                             <StatusChip
-                              deadline={act.deadline}
+                              deadline={due.end ?? act.deadline}
                               today={today}
                               sub={sub}
                               office={office}

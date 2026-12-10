@@ -7,7 +7,7 @@ import {
   RefreshCw, Edit2, CalendarDays, Calculator, Construction, Lock,
 } from "lucide-react";
 import type { Pap, PapActivity, PapFaScores, PapSubmission, PapWorkload, PortalRole, RatingSettings } from "@/lib/types";
-import { fmtDateRange, mayEdit, parseTopics, periodOf, workloadFor } from "@/lib/types";
+import { dueFor, fmtDateRange, mayEdit, parseTopics, periodOf, provinceOf, workloadFor } from "@/lib/types";
 import { upsertSubmission, getActivities, getSubmissions } from "@/lib/monitoring-actions";
 import ResponseRateCalculator from "./response-rate-calculator";
 import WorkloadPanel, { workloadRate } from "./workload-panel";
@@ -232,6 +232,13 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
   const [errorCount, setErrorCount] = useState(initialCount);
   const initialExt = submission?.extension_date ? String(submission.extension_date).slice(0, 10) : "";
   const [extension, setExtension] = useState(initialExt);
+  // This province's own due dates (RSSO only). Empty = the deliverable's due dates.
+  const initialDueStart = submission?.due_end && submission?.due_start ? String(submission.due_start).slice(0, 10) : "";
+  const initialDueEnd = submission?.due_end ? String(submission.due_end).slice(0, 10) : "";
+  const [dueStart, setDueStart] = useState(initialDueStart);
+  const [dueEnd, setDueEnd] = useState(initialDueEnd);
+  // The due end date that applies here: the province's own (as being edited), else the deliverable's.
+  const effectiveDeadline = (dueEnd || activity.deadline || "").slice(0, 10);
   // Error rate = samples with errors ÷ the period's workload (total samples).
   const countPct =
     errorCount.trim() !== "" && totalSamples ? Math.round((Number(errorCount) / totalSamples) * 1000) / 10 : null;
@@ -246,6 +253,16 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
       return fail("The actual start date must be on or before the actual end date.");
     }
     const patch: Parameters<typeof upsertSubmission>[2] = {};
+    if (isRSSO && (dueStart !== initialDueStart || dueEnd !== initialDueEnd)) {
+      if (!!dueStart !== !!dueEnd) {
+        return fail("Enter both of this province's due dates, or clear both to use the deliverable's.");
+      }
+      if (dueStart && dueEnd && dueStart > dueEnd) {
+        return fail("The province's due start date must be on or before its due end date.");
+      }
+      patch.due_start = dueStart;
+      patch.due_end = dueEnd;
+    }
     patch.actual_start = actualStart || "";
     patch.actual_submission = actualSubmission || "";
     if (isPSO || isRSSO) {
@@ -276,7 +293,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
       patch.df_error_count = v;
     }
     if (activity.rate_field_awards && extension !== initialExt) {
-      if (extension && activity.deadline && extension <= activity.deadline.slice(0, 10)) {
+      if (extension && effectiveDeadline && extension <= effectiveDeadline) {
         return fail("An extension must be later than the due end date.");
       }
       patch.extension_date = extension;
@@ -300,11 +317,62 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
         onSubmit={handleSave}
         footer={<DialogActions onCancel={onClose} busy={saving} label="Save changes" />}
       >
-        {/* Due dates context */}
-        <div className="flex items-center gap-3 bg-ink-50/40 border border-border rounded-md px-3 py-2 text-xs">
+        {/* Due dates context: the province's own dates if RSSO set them, else the deliverable's */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-ink-50/40 border border-border rounded-md px-3 py-2 text-xs">
           <span className="font-mono text-ink-400 uppercase tracking-wider text-[10px] shrink-0">Due</span>
-          <span className="font-mono text-ink font-semibold">{fmtDateRange(activity.start_date, activity.deadline)}</span>
+          <span className="font-mono text-ink font-semibold">
+            {initialDueEnd ? fmtDateRange(initialDueStart || null, initialDueEnd) : fmtDateRange(activity.start_date, activity.deadline)}
+          </span>
+          {initialDueEnd && (
+            <span className="text-[11px] text-ink-400">
+              {office}&apos;s own dates · regional: {fmtDateRange(activity.start_date, activity.deadline)}
+            </span>
+          )}
         </div>
+
+        {/* RSSO: this province's own due dates (e.g. provincial deadlines set at training) */}
+        {isRSSO && (
+          <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className={labelCls}>{office} due start</label>
+                <input type="date" value={dueStart} onChange={(e) => setDueStart(e.target.value)} className={inputCls} />
+              </div>
+              <div>
+                <label className={labelCls}>{office} due end</label>
+                <input
+                  type="date"
+                  value={dueEnd}
+                  onChange={(e) => {
+                    const end = e.target.value;
+                    if (end && (!dueStart || dueStart === dueEnd || dueStart > end)) setDueStart(end);
+                    setDueEnd(end);
+                  }}
+                  className={inputCls}
+                />
+              </div>
+            </div>
+            <p className="mt-1 text-[11px] text-ink-400">
+              Only when {office}&apos;s due dates differ from the deliverable&apos;s. Leave both empty to use{" "}
+              {fmtDateRange(activity.start_date, activity.deadline)}. Ratings and overdue alerts use these dates.
+              {(dueStart || dueEnd) && (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDueStart("");
+                      setDueEnd("");
+                    }}
+                    className="text-accent hover:underline cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </>
+              )}
+            </p>
+          </div>
+        )}
 
         {/* Actual dates: both or neither; they may be the same day. Who may change them
             follows the year's permissions grid (Rating Settings). */}
@@ -482,7 +550,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
               <input
                 type="date"
                 value={extension}
-                min={activity.deadline ? activity.deadline.slice(0, 10) : undefined}
+                min={effectiveDeadline || undefined}
                 disabled={!canExtension}
                 onChange={(e) => setExtension(e.target.value)}
                 className={inputCls}
@@ -592,7 +660,7 @@ export default function ProvinceTab({
   const workloadOn = !!workload?.settings.enabled;
   const [breakdownAct, setBreakdownAct] = useState<PapActivity | null>(null);
   const canEditWorkload =
-    mayEdit(userRole, ratingSettings, "workload", isHead) && (userRole !== "PSO" || userOffice === office);
+    mayEdit(userRole, ratingSettings, "workload", isHead) && (userRole !== "PSO" || userOffice === provinceOf(office));
   // IPCR column switch: RSSO/SuperAdmin only, so PSO accounts never see the IPCR column.
   const [ipcrSwitch, setShowIpcr] = useState(false);
   const showIpcr = isRSSO && ipcrSwitch;
@@ -819,7 +887,20 @@ export default function ProvinceTab({
 
                           {/* Deadline */}
                           <td className="px-3 py-3 whitespace-nowrap">
-                            <span className="text-xs font-mono text-ink-400">{fmtDateRange(act.start_date, act.deadline)}</span>
+                            {(() => {
+                              const due = dueFor(act, sub);
+                              return due.own ? (
+                                <span
+                                  className="text-xs font-mono text-ink"
+                                  title={`${office}'s own due dates · regional: ${fmtDateRange(act.start_date, act.deadline)}`}
+                                >
+                                  {fmtDateRange(due.start, due.end)}
+                                  <span className="block text-[10px] text-sky-700">Province date</span>
+                                </span>
+                              ) : (
+                                <span className="text-xs font-mono text-ink-400">{fmtDateRange(act.start_date, act.deadline)}</span>
+                              );
+                            })()}
                             {sub?.extension_date && (
                               <span className="block mt-0.5 text-[10px] font-mono text-purple-700" title="Approved extension">
                                 Extended to {fmtDateRange(null, String(sub.extension_date).slice(0, 10))}
@@ -830,7 +911,7 @@ export default function ProvinceTab({
                           {/* Actual Submission */}
                           <td className="px-3 py-3 whitespace-nowrap">
                             {(() => {
-                              const state = deliverableState(act.deadline, sub?.actual_submission, today);
+                              const state = deliverableState(dueFor(act, sub).end ?? act.deadline, sub?.actual_submission, today);
                               if (sub?.actual_submission) {
                                 return (
                                   <span className={`text-xs font-mono font-medium ${state === "late" ? "text-orange-700" : "text-ink"}`}>

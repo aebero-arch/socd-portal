@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { backendUrl, getAuthorizationHeaders, getServerToken } from "@/lib/api/server";
-import type { RatingRoundsInfo, RatingSettings, RatingSettingsInfo, SurveyDomain } from "@/lib/types";
+import type { EstWeightsInfo, RatingRoundsInfo, RatingSettings, RatingSettingsInfo, SurveyDomain } from "@/lib/types";
 
 async function headers(): Promise<Record<string, string>> {
   const token = await getServerToken();
@@ -119,6 +119,39 @@ export async function saveFaPapWeights(
     if (!res.ok) {
       const detail = Array.isArray(data.detail) ? "Each weight must be a number from 0 to 100." : data.detail;
       return { success: false, error: detail || "Failed to save the PAP weights" };
+    }
+    revalidatePath("/pap-config/rating-settings");
+    return { success: true, data };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
+}
+
+/** Every PAP of the year with its Field Awards Establishment inclusion and weight; null if they couldn't be loaded. */
+export async function getEstWeights(year: number): Promise<EstWeightsInfo | null> {
+  try {
+    const res = await fetch(`${backendUrl}/api/rating-est-weights/${year}`, { headers: await headers(), cache: "no-store" });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Save which PAPs count toward Field Awards Establishment, and their weights (RSSO/SuperAdmin). */
+export async function saveEstWeights(
+  year: number,
+  paps: { pap_id: string; included: boolean; weight: number | null }[]
+): Promise<{ success: boolean; error?: string; data?: EstWeightsInfo }> {
+  try {
+    const res = await fetch(`${backendUrl}/api/rating-est-weights/${year}`, {
+      method: "PUT",
+      headers: await headers(),
+      body: JSON.stringify({ paps }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const detail = Array.isArray(data.detail) ? "Each weight must be a number from 0 to 100." : data.detail;
+      return { success: false, error: detail || "Failed to save the Establishment PAPs" };
     }
     revalidatePath("/pap-config/rating-settings");
     return { success: true, data };

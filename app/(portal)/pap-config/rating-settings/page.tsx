@@ -5,10 +5,11 @@ import { getMe } from "@/lib/me";
 import PageHeader from "@/components/page-header";
 import YearSelect from "@/components/year-select";
 import { pickYear } from "@/lib/types";
-import { getRatingRounds, getRatingSettings } from "@/lib/rating-settings-actions";
+import { getEstWeights, getRatingRounds, getRatingSettings } from "@/lib/rating-settings-actions";
 import RatingSettingsClient from "./rating-settings-client";
 import RoundsSection from "./rounds-section";
 import WorkloadSection from "./workload-section";
+import EstWeightsSection from "./est-weights-section";
 import { getWorkloadSettings } from "@/lib/workload-actions";
 
 export const dynamic = "force-dynamic";
@@ -27,11 +28,12 @@ export default async function RatingSettingsPage({ searchParams }: Props) {
   await requireAccess("/pap-config");
 
   const year = pickYear(yearParam, new Date().getFullYear());
-  const [info, me, rounds, workload] = await Promise.all([
+  const [info, me, rounds, workload, estWeights] = await Promise.all([
     getRatingSettings(year),
     getMe(),
     getRatingRounds(year),
     getWorkloadSettings(year),
+    getEstWeights(year),
   ]);
   const thisYear = new Date().getFullYear();
 
@@ -63,6 +65,7 @@ export default async function RatingSettingsPage({ searchParams }: Props) {
             initialTab={tab}
             generalExtra={<WorkloadSection key={`workload-${year}`} year={year} info={workload} />}
             householdExtra={<RoundsSection key={`rounds-${year}`} year={year} info={rounds} />}
+            establishmentExtra={<EstWeightsSection key={`est-${year}`} year={year} info={estWeights} />}
           />
         </div>
       ) : (

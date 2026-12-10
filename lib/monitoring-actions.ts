@@ -254,6 +254,9 @@ export async function upsertSubmission(
     df_error_count?: number | null;
     /** "" clears it. */
     extension_date?: string | null;
+    /** This province's own due dates (RSSO); "" for both goes back to the deliverable's. */
+    due_start?: string | null;
+    due_end?: string | null;
   }
 ): Promise<{ success: boolean; error?: string }> {
   try {

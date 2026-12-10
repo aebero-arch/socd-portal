@@ -26,7 +26,6 @@ type TabId = (typeof TABS)[number]["id"];
 
 const OTHER_TABS: { id: TabId; note: string }[] = [
   { id: "agri", note: "Rules for Agri aren't set up yet." },
-  { id: "establishment", note: "Rules for Establishment aren't set up yet. The workload's response rate is expected to count here." },
   { id: "censuses", note: "Rules for Censuses aren't set up yet." },
   {
     id: "cbms",
@@ -233,6 +232,7 @@ export default function RatingSettingsClient({
   userRole,
   generalExtra,
   householdExtra,
+  establishmentExtra,
   initialTab,
 }: {
   info: RatingSettingsInfo;
@@ -242,6 +242,8 @@ export default function RatingSettingsClient({
   /** Sections with their own Save buttons, shown under the General and Household tabs. */
   generalExtra?: ReactNode;
   householdExtra?: ReactNode;
+  /** Establishment PAPs and weights (its own Save button). */
+  establishmentExtra?: ReactNode;
 }) {
   const [tab, setTab] = useState<TabId>(TABS.some((x) => x.id === initialTab) ? (initialTab as TabId) : "general");
   const [settings, setSettings] = useState<RatingSettings>(info.settings);
@@ -818,6 +820,15 @@ export default function RatingSettingsClient({
         </Field>
       </Section>
       {householdExtra}
+      </div>
+
+      {/* Establishment: which PAPs count, and their weights. Scoring rules come family by family. */}
+      <div className={tab === "establishment" ? "space-y-5" : "hidden"}>
+        {establishmentExtra}
+        <div className="rounded-xl border border-dashed border-border bg-surface px-5 py-6 text-center text-sm text-ink-400">
+          Scoring rules for Establishment come next, one family at a time, starting with the crops rubric (RCSS:C,
+          CrPS:E, PPS:E, CPS:E, MPCSRS:E).
+        </div>
       </div>
 
       {OTHER_TABS.map((t) =>

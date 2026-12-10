@@ -46,6 +46,8 @@ export interface CreatePapPayload {
   name: string;
   service: string;
   year: number;
+  /** Provinces and domains covered; leave out for the five provinces. */
+  offices?: string[];
   outputs: ImportActivityItem[];
 }
 
@@ -107,14 +109,16 @@ export async function updatePap(
   id: string,
   name: string,
   service: string | null,
-  year: number
+  year: number,
+  /** Provinces and domains covered; leave out to keep them as they are. */
+  offices?: string[]
 ): Promise<{ success: boolean; error?: string; data?: Pap }> {
   try {
     const headers = await getAuthHeaders();
     const res = await fetch(`${backendUrl}/api/paps/${id}`, {
       method: "PUT",
       headers,
-      body: JSON.stringify({ name, service, year }),
+      body: JSON.stringify(offices ? { name, service, year, offices } : { name, service, year }),
     });
     const data = await res.json();
     if (!res.ok) return { success: false, error: data.detail || "Failed to update PAP" };

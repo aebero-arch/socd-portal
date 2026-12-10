@@ -9,7 +9,8 @@ import {
   FileSpreadsheet, Upload, Download, UserCheck, Copy,
 } from "lucide-react";
 import type { Pap, PortalRole, ActivityType, PapActivity, FocalAssignment, StaffOption, RatingType } from "@/lib/types";
-import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, matchFaOutput, ratingTypeProblem, fmtDateRange, REGIONAL_FOCAL } from "@/lib/types";
+import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, matchFaOutput, ratingTypeProblem, fmtDateRange, REGIONAL_FOCAL, papCoverage } from "@/lib/types";
+import CoveragePicker from "@/components/coverage-picker";
 import type { SurveyDomain } from "@/lib/types";
 import { RatingTypePicker, RatingTypeBadges } from "@/components/rating-type";
 import SortableList from "@/components/sortable-list";
@@ -397,6 +398,7 @@ function AddPapModal({
 }) {
   const [name, setName] = useState("");
   const [service, setService] = useState("");
+  const [coverage, setCoverage] = useState<string[]>([...PSO_OFFICES]);
   const [enabledFrequencies, setEnabledFrequencies] = useState<{
     monthly: boolean;
     quarterly: boolean;
@@ -531,9 +533,12 @@ function AddPapModal({
     if (!service) {
       return fail("Please choose the Service this PAP belongs to.");
     }
+    if (!coverage.some((o) => (PSO_OFFICES as readonly string[]).includes(o))) {
+      return fail("Pick at least one province this PAP covers.");
+    }
 
     const res = await run(
-      () => createPap({ name: name.trim(), service, year, outputs: activeOutputs }),
+      () => createPap({ name: name.trim(), service, year, offices: coverage, outputs: activeOutputs }),
       "Failed to create PAP."
     );
     const data = res?.data;
@@ -605,6 +610,8 @@ function AddPapModal({
           ))}
         </select>
       </div>
+
+      <CoveragePicker value={coverage} onChange={setCoverage} />
 
       {/* Multiple Activity Frequency Toggles */}
       <div>
@@ -1132,19 +1139,26 @@ function EditPapModal({
 }: {
   pap: PapWithDetails;
   onClose: () => void;
-  onSuccess: (newName: string, newService: string | null, newYear: number) => void;
+  onSuccess: (newName: string, newService: string | null, newYear: number, newOffices: string | null) => void;
 }) {
   const [name, setName] = useState(pap.name);
   const [service, setService] = useState(pap.service ?? "");
   const [papYear, setPapYear] = useState(pap.year);
+  const [coverage, setCoverage] = useState<string[]>(papCoverage(pap));
   const yearOptions = [pap.year - 1, pap.year, pap.year + 1];
-  const { busy: loading, error, run } = useSaveStatus();
+  const { busy: loading, error, run, fail } = useSaveStatus();
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim()) return;
-    const res = await run(() => updatePap(pap.id, name.trim(), service || null, papYear), "Failed to update the PAP.");
-    if (res) onSuccess(name.trim(), service || null, papYear);
+    if (!coverage.some((o) => (PSO_OFFICES as readonly string[]).includes(o))) {
+      return fail("Pick at least one province this PAP covers.");
+    }
+    const res = await run(
+      () => updatePap(pap.id, name.trim(), service || null, papYear, coverage),
+      "Failed to update the PAP."
+    );
+    if (res) onSuccess(name.trim(), service || null, papYear, res.data?.offices ?? null);
   }
 
   return (
@@ -1206,6 +1220,7 @@ function EditPapModal({
           </p>
         )}
       </div>
+      <CoveragePicker value={coverage} onChange={setCoverage} />
       <FormError message={error} />
     </Dialog>
   );
@@ -1841,13 +1856,15 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                           • {pap.activities.length} total deliverable{pap.activities.length !== 1 ? "s" : ""}
                         </span>
                         {(() => {
+                          // Provinces the PAP covers (a domain such as Davao City shares its province's focal persons).
+                          const provinces = papCoverage(pap).filter((o) => (PSO_OFFICES as readonly string[]).includes(o));
                           const assigned = focal.filter(
-                            (f) => f.pap_id === pap.id && f.focal_id && f.office !== REGIONAL_FOCAL
+                            (f) => f.pap_id === pap.id && f.focal_id && provinces.includes(f.office)
                           ).length;
                           const hasRegional = focal.some(
                             (f) => f.pap_id === pap.id && f.focal_id && f.office === REGIONAL_FOCAL
                           );
-                          const complete = assigned === PSO_OFFICES.length && hasRegional;
+                          const complete = assigned === provinces.length && hasRegional;
                           return (
                             <span
                               className={`text-[9px] font-mono font-semibold px-2 py-0.5 rounded border ml-1 ${
@@ -1855,9 +1872,9 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                                   ? "bg-emerald-50 text-emerald-700 border-emerald-200/60"
                                   : "bg-ink/[0.03] text-ink-400 border-border"
                               }`}
-                              title={`Regional focal person ${hasRegional ? "set" : "not set"}; provinces with a focal person: ${assigned} of ${PSO_OFFICES.length}`}
+                              title={`Regional focal person ${hasRegional ? "set" : "not set"}; provinces with a focal person: ${assigned} of ${provinces.length}`}
                             >
-                              Focal {hasRegional ? "R ✓ · " : "R – · "}{assigned}/{PSO_OFFICES.length}
+                              Focal {hasRegional ? "R ✓ · " : "R – · "}{assigned}/{provinces.length}
                             </span>
                           );
                         })()}
@@ -2266,12 +2283,14 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
         <EditPapModal
           pap={dialog.pap}
           onClose={close}
-          onSuccess={(newName, newService, newYear) => {
+          onSuccess={(newName, newService, newYear, newOffices) => {
             const papId = dialog.pap.id;
             setPaps((prev) =>
               newYear !== year
                 ? prev.filter((p) => p.id !== papId)
-                : prev.map((p) => (p.id === papId ? { ...p, name: newName, service: newService, year: newYear } : p))
+                : prev.map((p) =>
+                    p.id === papId ? { ...p, name: newName, service: newService, year: newYear, offices: newOffices } : p
+                  )
             );
             close();
           }}

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Globe, UserRound, UserCog } from "lucide-react";
 import type { FocalAssignment, Pap, PapActivity, PapFaScores, PapSubmission, PapWorkload, PortalRole, RatingSettings, StaffOption } from "@/lib/types";
 import { getPapFaScores } from "@/lib/fa-actions";
-import { PSO_OFFICES, REGIONAL_FOCAL } from "@/lib/types";
+import { DOMAIN_PARENT, REGIONAL_FOCAL, papCoverage, provinceOf } from "@/lib/types";
 import FocalPersonsModal from "../../pap-config/focal-persons-modal";
 import AllProvincesTab from "./all-provinces-tab";
 import ProvinceTab from "./province-tab";
@@ -55,8 +55,13 @@ export default function PapDetailClient({
   // RSSO always sees ratings; PSO only once RSSO releases the year.
   const showRatings    = isRSSO || (isPSO && (ratingsReleased || isHead));
 
+  // Provinces and domains this PAP covers (e.g. Davao City under Davao del Sur).
+  const coverage = papCoverage(pap);
+  // PSO accounts see their province and its domains, where the PAP covers them.
+  const myTabs = isPSO && userOffice ? coverage.filter((o) => provinceOf(o) === userOffice) : [];
+
   // PSO starts on their own province tab; RSSO starts on "All Provinces"
-  const defaultTab = isPSO && userOffice ? userOffice : ALL_TAB;
+  const defaultTab = isPSO ? (myTabs[0] ?? "") : ALL_TAB;
   const [activeTab, setActiveTab] = useState<string>(defaultTab);
 
   // Shared state — lifted so both AllProvincesTab and ProvinceTab stay in sync
@@ -76,17 +81,21 @@ export default function PapDetailClient({
   if (isRSSO) {
     tabs.push({ id: ALL_TAB, label: "All Provinces" });
   }
-  if (isPSO && userOffice) {
-    tabs.push({ id: userOffice, label: userOffice });
+  const domainLabel = (o: string) => (DOMAIN_PARENT[o] ? `${o} (${DOMAIN_PARENT[o]})` : o);
+  if (isPSO) {
+    myTabs.forEach((office) => tabs.push({ id: office, label: domainLabel(office) }));
   } else if (isRSSO) {
-    PSO_OFFICES.forEach((office) => tabs.push({ id: office, label: office }));
+    coverage.forEach((office) => tabs.push({ id: office, label: domainLabel(office) }));
   }
+  const notCovered = isPSO && myTabs.length === 0;
 
-  const onProvince = activeTab !== ALL_TAB;
-  const current = focal.find((f) => f.office === activeTab);
-  // RSSO can set any province's focal persons; PSO only their own.
+  const onProvince = activeTab !== ALL_TAB && activeTab !== "";
+  // A domain (Davao City) shares its province's focal persons.
+  const focalOffice = onProvince ? provinceOf(activeTab) : activeTab;
+  const isDomain = onProvince && focalOffice !== activeTab;
+  const current = focal.find((f) => f.office === focalOffice);
   // Provincial focal persons: RSSO, or any PSO account of that province (changes are in the history).
-  const canSetFocal = isRSSO || (isPSO && userOffice === activeTab);
+  const canSetFocal = !isDomain && (isRSSO || (isPSO && userOffice === activeTab));
 
   return (
     <div className="flex flex-col gap-4">
@@ -148,7 +157,8 @@ export default function PapDetailClient({
       {onProvince && (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-border bg-surface px-4 py-2.5 text-xs">
           <span className="flex items-center gap-1.5 text-ink-400 font-mono text-[10px] uppercase tracking-wider">
-            <UserRound size={12} /> {activeTab}
+            <UserRound size={12} /> {focalOffice}
+            {isDomain && <span className="normal-case tracking-normal">· also for {activeTab}</span>}
           </span>
           <span>
             <span className="text-ink-400">Focal person: </span>
@@ -179,11 +189,16 @@ export default function PapDetailClient({
       )}
 
       {/* Tab content */}
-      {activeTab === ALL_TAB && isRSSO ? (
+      {notCovered ? (
+        <div className="rounded-lg border border-border bg-surface px-4 py-6 text-sm text-ink-400 text-center">
+          {pap.name} doesn&apos;t run in {userOffice}, so it has nothing to submit or rate there.
+        </div>
+      ) : activeTab === ALL_TAB && isRSSO ? (
         <AllProvincesTab
           activities={activities}
           submissions={submissions}
           focal={focal}
+          offices={coverage}
           onSelectProvince={(office) => setActiveTab(office)}
         />
       ) : (

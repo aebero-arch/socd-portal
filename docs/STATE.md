@@ -113,6 +113,12 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
 ### Heads of office
 `backend/main.py` → `HEAD_POSITIONS`, `_is_office_head` (PSO + position prefix), `/api/me` `is_office_head`, `verify_staff_manager` + `_guard_head_staff_change`, `verify_leave_user` / `_may_use_leave` (SOCD + SuperAdmin), permissions `head` key (deep-merged per input in `_merge_settings`), `_may_edit` head check. Frontend: `lib/nav.ts` `Viewer` + access "socd", `mayEdit(..., isHead)`, `components/position-picker.tsx`.
 
+### Provinces covered, Davao City, province due dates (Establishment step E1)
+`backend/main.py` → `paps.offices` (JSON list; NULL = the five provinces), `DOMAIN_OFFICES`, `DOMAIN_PARENT` (Davao City → Davao del Sur), `_pap_coverage`, `_clean_coverage`, `_province_of`, `_user_offices`. PAP create/update take `offices` (change logged as "Provinces covered"). Submissions and workload refuse offices the PAP doesn't cover; PSO accounts write their province and its domains. `pap_submissions.due_start` / `due_end`: a province's own due dates (RSSO only), used by the engine (`_score_activity`), notifications, stats and the extension check. `_fa_compute` skips provinces a PAP doesn't cover (left out, not 0). Frontend: `papCoverage`, `provinceOf`, `dueFor` in `lib/types.ts`; `components/coverage-picker.tsx`; tabs in `monitoring/[papId]/pap-detail-client.tsx` (Davao City shares Davao del Sur's focal persons).
+
+### Establishment PAPs and weights
+`paps.est_included`, `paps.est_weight`; GET/PUT `/api/rating-est-weights/{year}` (PUT: included weights total 100). `EST_PO_WEIGHTS` suggests the 2026 PO weights by PAP name. UI `pap-config/rating-settings/est-weights-section.tsx` under the Establishment tab. Not yet used by the engine (scoring families come in E2+).
+
 ### PAP Ratings page
 `app/(portal)/ratings/page.tsx` (GET `/api/fa-ratings/{year}?period=`), `app/(portal)/ratings/how/page.tsx` (from `getRatingSettings`); nav access "ratings".
 - `focal_persons`: main provincial focal persons from `pap_focal_persons`, average of

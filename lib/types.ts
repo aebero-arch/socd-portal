@@ -70,7 +70,46 @@ export type Pap = {
   service: string | null;
   year: number;
   created_at: string;
+  /** Provinces and domains covered, as stored (JSON list); null = the five provinces. Read with papCoverage. */
+  offices?: string | null;
+  /** Field Awards Establishment: counts toward the category, and its weight. */
+  est_included?: boolean | number | null;
+  est_weight?: number | string | null;
 };
+
+/** Davao City: a survey domain of some PAPs under Davao del Sur (own tab, due dates and
+ * submissions, entered by Davao del Sur's accounts; averaged with Davao del Sur). */
+export const DAVAO_CITY = "Davao City";
+export const DOMAIN_PARENT: Record<string, string> = { [DAVAO_CITY]: "Davao del Sur" };
+/** The five provinces, then the domains under them. */
+export const DOMAIN_OFFICES: string[] = [
+  "Davao del Norte",
+  "Davao del Sur",
+  "Davao Oriental",
+  "Davao de Oro",
+  "Davao Occidental",
+  DAVAO_CITY,
+];
+
+/** The province a province or domain belongs to (Davao City → Davao del Sur). */
+export function provinceOf(office: string): string {
+  return DOMAIN_PARENT[office] ?? office;
+}
+
+/** Provinces and domains a PAP covers, in display order (none set = the five provinces). */
+export function papCoverage(pap: Pick<Pap, "offices"> | null | undefined): string[] {
+  const five = DOMAIN_OFFICES.filter((o) => !DOMAIN_PARENT[o]);
+  const raw = pap?.offices;
+  if (!raw) return five;
+  try {
+    const items = JSON.parse(raw);
+    if (!Array.isArray(items)) return five;
+    const chosen = DOMAIN_OFFICES.filter((o) => items.includes(o));
+    return chosen.length ? chosen : five;
+  } catch {
+    return five;
+  }
+}
 
 export type PapYears = {
   years: number[];        // years that have PAPs, newest first
@@ -240,8 +279,22 @@ export type PapSubmission = {
   df_error_count?: number | null;
   /** Approved extension: lateness counts from this date instead of the due end date. */
   extension_date?: string | null;
+  /** This province's own due dates (RSSO), used instead of the deliverable's; null = the deliverable's. */
+  due_start?: string | null;
+  due_end?: string | null;
   created_at: string;
 };
+
+/** The due dates that apply in one province: its own if RSSO set them, else the deliverable's. */
+export function dueFor(
+  act: { start_date?: string | null; deadline: string | null },
+  sub: Pick<PapSubmission, "due_start" | "due_end"> | null | undefined,
+): { start: string | null; end: string | null; own: boolean } {
+  if (sub?.due_end) {
+    return { start: sub.due_start ? String(sub.due_start).slice(0, 10) : null, end: String(sub.due_end).slice(0, 10), own: true };
+  }
+  return { start: act.start_date ?? null, end: act.deadline, own: false };
+}
 
 /** Topic positions covered, from a submission's nr_topics; null if never entered. */
 export function parseTopics(value: string | null | undefined): number[] | null {
@@ -539,3 +592,21 @@ export function isOfficeHead(staff: Pick<StaffMember, "office" | "role">): boole
   const role = staff.role.trim().toLowerCase();
   return HEAD_POSITIONS.some((h) => h.toLowerCase() === role);
 }
+
+/** A PAP of the year in Rating Settings → Establishment: whether it counts toward the category, and its weight. */
+export type EstPapWeight = {
+  pap_id: string;
+  pap_name: string;
+  service: string | null;
+  /** Provinces and domains the PAP covers. */
+  offices: string[];
+  included: boolean;
+  weight: number | null;
+  /** From the 2026 PSA Awards PO weights, matched on the PAP's name; null if none matched. */
+  suggested_code: string | null;
+  suggested_weight: number | null;
+  /** Deliverables tagged Field Awards → Establishment. */
+  establishment_deliverables: number;
+};
+
+export type EstWeightsInfo = { year: number; paps: EstPapWeight[]; locked: boolean };

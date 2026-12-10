@@ -3,6 +3,7 @@ import uuid
 from typing import Optional, List, Dict, Literal
 import copy
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
 
 import secrets
@@ -411,6 +412,16 @@ def init_db():
                 ("pap_submissions", "df_error_count", "ALTER TABLE pap_submissions ADD COLUMN df_error_count INT NULL"),
                 # Approved extension: lateness is counted from this date instead of the due end date.
                 ("pap_submissions", "extension_date", "ALTER TABLE pap_submissions ADD COLUMN extension_date DATE NULL"),
+                # Provinces and domains a PAP covers, as a JSON list (NULL = the five provinces).
+                ("paps", "offices",          "ALTER TABLE paps ADD COLUMN offices VARCHAR(255) NULL"),
+                # Field Awards Establishment: whether the PAP counts toward the category, and its
+                # share of it (the included PAPs' weights add up to 100).
+                ("paps", "est_included",     "ALTER TABLE paps ADD COLUMN est_included BOOLEAN NOT NULL DEFAULT FALSE"),
+                ("paps", "est_weight",       "ALTER TABLE paps ADD COLUMN est_weight DECIMAL(6,2) NULL"),
+                # A province's own due dates for one deliverable (RSSO), used instead of the
+                # deliverable's regional due dates. NULL = the regional ones.
+                ("pap_submissions", "due_start",      "ALTER TABLE pap_submissions ADD COLUMN due_start DATE NULL"),
+                ("pap_submissions", "due_end",        "ALTER TABLE pap_submissions ADD COLUMN due_end DATE NULL"),
             ]
             for table, column, ddl in migrations:
                 exists = db.execute(text("""
@@ -963,6 +974,9 @@ class SubmissionUpsert(BaseModel):
     df_error_pct: Optional[float] = Field(default=None, ge=0, le=100)
     df_error_count: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     extension_date: Optional[str] = Field(default=None, max_length=10)      # YYYY-MM-DD, or "" to clear
+    # This province's own due dates (RSSO). Sent together; "" for both goes back to the regional dates.
+    due_start: Optional[str] = Field(default=None, max_length=10)
+    due_end: Optional[str] = Field(default=None, max_length=10)
 
 class FocalAssignment(BaseModel):
     focal_id: Optional[str] = None
@@ -1055,6 +1069,14 @@ class PapWeight(BaseModel):
 
 class PapWeightsUpdate(BaseModel):
     paps: List[PapWeight] = Field(max_length=1000)
+
+class EstWeight(BaseModel):
+    pap_id: str = Field(max_length=36)
+    included: bool = False
+    weight: Optional[float] = Field(default=None, ge=0, le=100)
+
+class EstWeightsUpdate(BaseModel):
+    paps: List[EstWeight] = Field(max_length=1000)
 
 class PapWorkloadSetting(BaseModel):
     pap_id: str = Field(max_length=36)
@@ -1540,12 +1562,14 @@ class PapCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     service: Optional[str] = None
     year: Optional[int] = None
+    offices: Optional[List[str]] = Field(default=None, max_length=10)   # provinces/domains covered
     outputs: List[PapActivityTemplate] = Field(default=[], max_length=500)
 
 class PapUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     service: Optional[str] = None
     year: Optional[int] = None
+    offices: Optional[List[str]] = Field(default=None, max_length=10)   # provinces/domains covered
 
 class PapCopyYear(BaseModel):
     from_year: int
@@ -1942,10 +1966,11 @@ def create_pap(body: PapCreate, request: Request, user=Depends(verify_session), 
     service = _clean_service(body.service)
     year = _clean_year(body.year)
     _refuse_if_locked(db, year)
+    offices = _clean_coverage(body.offices) if body.offices is not None else None
     pap_id = str(uuid.uuid4())
     try:
-        db.execute(text("INSERT INTO paps (id, name, service, year) VALUES (:id, :name, :service, :year)"),
-                   {"id": pap_id, "name": body.name, "service": service, "year": year})
+        db.execute(text("INSERT INTO paps (id, name, service, year, offices) VALUES (:id, :name, :service, :year, :offices)"),
+                   {"id": pap_id, "name": body.name, "service": service, "year": year, "offices": offices})
         rounds = _import_rounds(body.outputs, lambda _row: pap_id)
         for out in body.outputs:
             _insert_activity(db, pap_id, out)
@@ -1975,6 +2000,12 @@ def update_pap(id: str, body: PapUpdate, request: Request, user=Depends(verify_s
             updates["service"] = _clean_service(body.service)
         if "year" in fields_set and body.year is not None:
             updates["year"] = _clean_year(body.year)
+        if "offices" in fields_set and body.offices is not None:
+            updates["offices"] = _clean_coverage(body.offices)
+            old = db.execute(text("SELECT offices FROM paps WHERE id = :id"), {"id": id}).fetchone()
+            if old is not None:
+                _log_changes(db, user, id, None, [("coverage", _coverage_text(old.offices), _coverage_text(updates["offices"]))],
+                             subject="PAP")
         set_clause = ", ".join(f"{k} = :{k}" for k in updates)
         result = db.execute(text(f"UPDATE paps SET {set_clause} WHERE id = :id"), {**updates, "id": id})
         db.commit()
@@ -2251,6 +2282,52 @@ PSO_OFFICES = [
 # under this office name. They are chosen from regional-office (RSSO) staff.
 REGIONAL_FOCAL = "Regional"
 RSSO_STAFF_OFFICES = ("ORD", "CRASD", "SOCD", "RSSO")
+# Survey domains below a province. Davao City is a separate domain of some PAPs under
+# Davao del Sur: its own tab, due dates and submissions, entered by Davao del Sur's
+# accounts. Its scores are averaged with Davao del Sur's; it is never a sixth province.
+DAVAO_CITY = "Davao City"
+DOMAIN_PARENT = {DAVAO_CITY: "Davao del Sur"}
+DOMAIN_OFFICES = PSO_OFFICES + [DAVAO_CITY]
+
+def _province_of(office: Optional[str]) -> Optional[str]:
+    """The province a province or domain belongs to (Davao City → Davao del Sur)."""
+    return DOMAIN_PARENT.get(office, office)
+
+def _user_offices(user) -> list:
+    """The provinces and domains a PSO account works for: its office and its domains."""
+    office = getattr(user, "office", None)
+    if office not in PSO_OFFICES:
+        return []
+    return [office] + [d for d, p in DOMAIN_PARENT.items() if p == office]
+
+def _pap_coverage(value) -> list:
+    """Provinces and domains a PAP covers, in display order. NULL means the five provinces."""
+    if not value:
+        return list(PSO_OFFICES)
+    try:
+        items = json.loads(value) if isinstance(value, str) else list(value)
+    except (ValueError, TypeError):
+        return list(PSO_OFFICES)
+    chosen = [o for o in DOMAIN_OFFICES if o in items]
+    return chosen or list(PSO_OFFICES)
+
+def _clean_coverage(items) -> Optional[str]:
+    """Checks a PAP's provinces covered and returns what to store (NULL = the five provinces)."""
+    items = list(dict.fromkeys(items or []))
+    unknown = [o for o in items if o not in DOMAIN_OFFICES]
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Unknown province or domain: {', '.join(unknown)}")
+    if not any(o in PSO_OFFICES for o in items):
+        raise HTTPException(status_code=400, detail="Pick at least one province.")
+    for domain, parent in DOMAIN_PARENT.items():
+        if domain in items and parent not in items:
+            raise HTTPException(status_code=400, detail=f"{domain} is part of {parent}: tick {parent} too.")
+    if set(items) == set(PSO_OFFICES):
+        return None
+    return json.dumps([o for o in DOMAIN_OFFICES if o in items])
+
+def _coverage_text(value) -> str:
+    return ", ".join(_pap_coverage(value))
 
 @app.get("/api/submissions")
 def get_submissions(
@@ -2271,13 +2348,14 @@ def get_submissions(
             WHERE pm.pap_id = :pap_id
         """), {"pap_id": pap_id}).fetchall()
     else:
-        # PSO sees only their office
+        # PSO sees only their province and its domains (Davao del Sur: also Davao City)
+        offices = _user_offices(user) or ["-"]
         rows = db.execute(text("""
             SELECT ps.*
             FROM pap_submissions ps
             JOIN pap_monitoring pm ON ps.pap_monitoring_id = pm.id
-            WHERE pm.pap_id = :pap_id AND ps.office = :office
-        """), {"pap_id": pap_id, "office": user.office}).fetchall()
+            WHERE pm.pap_id = :pap_id AND ps.office IN :offices
+        """).bindparams(bindparam("offices", expanding=True)), {"pap_id": pap_id, "offices": offices}).fetchall()
     return [dict(r._mapping) for r in rows]
 
 @app.put("/api/submissions/{activity_id}/{office}")
@@ -2298,9 +2376,10 @@ def upsert_submission(
 
     if not (is_rsso or is_pso):
         raise HTTPException(status_code=403, detail="Only PSO, RSSO or SuperAdmin accounts can record submissions.")
-    if office not in PSO_OFFICES:
+    if office not in DOMAIN_OFFICES:
         raise HTTPException(status_code=400, detail="Unknown province.")
-    for label, value in (("actual start", body.actual_start), ("actual end", body.actual_submission)):
+    for label, value in (("actual start", body.actual_start), ("actual end", body.actual_submission),
+                         ("province due start", body.due_start), ("province due end", body.due_end)):
         if value:
             try:
                 date.fromisoformat(value)
@@ -2312,25 +2391,47 @@ def upsert_submission(
             raise HTTPException(status_code=400, detail="Enter both the actual start and end dates (they may be the same day).")
         _check_date_range(body.actual_start, body.actual_submission, "actual")
 
-    # PSO can only write their own office
-    if is_pso and office != user.office:
+    # PSO can only write their own province (and its domains, e.g. Davao City for Davao del Sur)
+    if is_pso and _province_of(office) != user.office:
         raise HTTPException(status_code=403, detail="PSO can only submit for their own office.")
 
     # Verify activity exists
     act = db.execute(text("""
         SELECT pm.id, pm.response_rate_fillable, pm.rate_field_awards, pm.fa_category, pm.fa_output,
-               pm.deadline, p.year
+               pm.deadline, p.year, p.offices
         FROM pap_monitoring pm JOIN paps p ON p.id = pm.pap_id WHERE pm.id = :id
     """), {"id": activity_id}).fetchone()
     if not act:
         raise HTTPException(status_code=404, detail="Activity not found")
+    if office not in _pap_coverage(act.offices):
+        raise HTTPException(status_code=400, detail=f"This PAP doesn't cover {office}.")
     _refuse_if_locked(db, act.year)
     settings = _rating_settings(db, act.year)["settings"]
     current = db.execute(text(
-        "SELECT actual_start, actual_submission, nr_topics, df_error_pct, df_error_count, extension_date "
+        "SELECT actual_start, actual_submission, nr_topics, df_error_pct, df_error_count, extension_date, due_start, due_end "
         "FROM pap_submissions WHERE pap_monitoring_id = :aid AND office = :office"
     ), {"aid": activity_id, "office": office}).fetchone()
     sent = body.model_fields_set
+
+    # The province's own due dates (RSSO/SuperAdmin only). Both set, or both cleared.
+    due_fields: dict = {}
+    if "due_start" in sent or "due_end" in sent:
+        ds, de = (body.due_start or None), (body.due_end or None)
+        if bool(ds) != bool(de):
+            raise HTTPException(status_code=400, detail="Enter both the province's due start and end dates, or clear both.")
+        if ds:
+            _check_date_range(ds, de, "province due")
+        def _d(v):
+            return str(v)[:10] if v else None
+        if ds != _d(current.due_start if current else None) or de != _d(current.due_end if current else None):
+            if not is_rsso:
+                raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can set a province's own due dates.")
+            due_fields = {"due_start": ds, "due_end": de}
+    # The due end date that applies to this province: its own, or the regional one.
+    if "due_end" in due_fields:
+        effective_deadline = _to_date(due_fields["due_end"]) if due_fields["due_end"] else _to_date(act.deadline)
+    else:
+        effective_deadline = _to_date(current.due_end) if current and current.due_end else _to_date(act.deadline)
 
     # Field Awards score inputs: checked against the deliverable's tag, then against the
     # permissions grid. Only a change is checked against the grid, so a form that sends a
@@ -2369,7 +2470,7 @@ def upsert_submission(
                 ext_d = date.fromisoformat(ext)
             except ValueError:
                 raise HTTPException(status_code=400, detail="The extension must be a valid date.")
-            if act.deadline and ext_d <= _to_date(act.deadline):
+            if effective_deadline and ext_d <= effective_deadline:
                 raise HTTPException(status_code=400, detail="An extension must be later than the due end date.")
         old = str(current.extension_date)[:10] if current and current.extension_date else None
         if ext != old:
@@ -2406,6 +2507,7 @@ def upsert_submission(
         if body.rsso_remarks is not None:
             fields["rsso_remarks"] = body.rsso_remarks or None
     fields.update(score_fields)
+    fields.update(due_fields)
 
     try:
         existing = db.execute(
@@ -2509,13 +2611,17 @@ def copy_paps_to_year(body: PapCopyYear, request: Request, user=Depends(verify_s
                 continue
             new_pap_id = str(uuid.uuid4())
             db.execute(
-                text("INSERT INTO paps (id, name, service, year, workload_enabled, workload_uniform, sample_label, fa_weight) "
-                     "VALUES (:id, :name, :service, :year, :we, :wu, :sl, :fw)"),
+                text("INSERT INTO paps (id, name, service, year, workload_enabled, workload_uniform, sample_label, fa_weight, "
+                     "offices, est_included, est_weight) "
+                     "VALUES (:id, :name, :service, :year, :we, :wu, :sl, :fw, :of, :ei, :ew)"),
                 {"id": new_pap_id, "name": pap.name, "service": pap.service, "year": to_year,
                  "we": bool(getattr(pap, "workload_enabled", False)),
                  "wu": bool(getattr(pap, "workload_uniform", True)),
                  "sl": getattr(pap, "sample_label", None),
-                 "fw": getattr(pap, "fa_weight", None)},
+                 "fw": getattr(pap, "fa_weight", None),
+                 "of": getattr(pap, "offices", None),
+                 "ei": bool(getattr(pap, "est_included", False)),
+                 "ew": getattr(pap, "est_weight", None)},
             )
             acts = db.execute(
                 text("SELECT * FROM pap_monitoring WHERE pap_id = :pid ORDER BY sort_order, deadline"), {"pid": pap.id}
@@ -2806,6 +2912,95 @@ def save_rating_pap_weights(year: int, body: PapWeightsUpdate, request: Request,
     audit(db, "rating_pap_weights.saved", actor=user, target=str(year), request=request)
     return get_rating_rounds(year, user, db)
 
+# Suggested Establishment PAP weights: the 2026 PSA Awards PO weights (Category I,
+# Establishment-Based Surveys and Administrative Data). Matched on the PAP's name, first
+# match wins, so the more specific patterns come first.
+EST_PO_WEIGHTS = [
+    ("LaPAD",    r"\blapad\b|livestock and poultry administrative", 5),
+    ("LPS:E",    r"\blps\s*:?\s*e\b|livestock and poultry survey", 9),
+    ("PPS:E",    r"\bpps\s*:\s*e\b|palay production survey", 1),
+    ("CPS:E",    r"\bcps\s*:\s*e\b|corn production survey", 1),
+    ("MPCSRS:E", r"\bmpcsrs\b|palay and corn situation", 1),
+    ("CrPS:E",   r"\bcrps\b|crops? production survey", 5),
+    ("RCSS:C",   r"\brcss\b|stocks survey", 5),
+    ("QSPBI",    r"\bqspbi\b|quarterly survey of philippine business", 10),
+    ("ASPBI",    r"\baspbi\b|annual survey of philippine business", 10),
+    ("STEP",     r"\bstep\b|tourism establishments", 10),
+    ("MISSI",    r"\bmissi\b|monthly integrated survey of selected", 5),
+    ("PPS",      r"\bpps\b|producer price survey", 5),
+    ("Price",    r"price survey|\bcpi\b|\bwpi\b|\brpi\b|retail price|wholesale price|price collection", 15),
+    ("CFS",      r"\bcfs\b|commodity flow", 5),
+    ("IMTS",     r"\bimts\b|international merchandise trade", 3),
+    ("DTS",      r"\bdts\b|domestic trade", 5),
+    ("BP",       r"building permit|construction statistics", 5),
+]
+
+def _est_suggestion(name: Optional[str]):
+    low = (name or "").lower()
+    for code, pattern, weight in EST_PO_WEIGHTS:
+        if re.search(pattern, low):
+            return code, weight
+    return None, None
+
+def _est_weights(db, year: int) -> list:
+    rows = db.execute(text(
+        "SELECT id, name, service, offices, est_included, est_weight FROM paps WHERE year = :y ORDER BY name"
+    ), {"y": year}).fetchall()
+    tagged = {
+        r.pap_id: r.n for r in db.execute(text("""
+            SELECT pm.pap_id, COUNT(*) AS n FROM pap_monitoring pm JOIN paps p ON p.id = pm.pap_id
+            WHERE p.year = :y AND pm.rate_field_awards AND pm.fa_category = 'Establishment'
+            GROUP BY pm.pap_id
+        """), {"y": year}).fetchall()
+    }
+    out = []
+    for r in rows:
+        code, weight = _est_suggestion(r.name)
+        out.append({
+            "pap_id": r.id, "pap_name": r.name, "service": r.service,
+            "offices": _pap_coverage(r.offices),
+            "included": bool(r.est_included),
+            "weight": float(r.est_weight) if r.est_weight is not None else None,
+            "suggested_code": code, "suggested_weight": weight,
+            "establishment_deliverables": int(tagged.get(r.id, 0)),
+        })
+    return out
+
+@app.get("/api/rating-est-weights/{year}")
+def get_est_weights(year: int, user=Depends(verify_session), db: Session = Depends(get_db)):
+    """Every PAP of the year, with whether it counts toward Field Awards Establishment and its weight."""
+    year = _clean_year(year)
+    return {"year": year, "paps": _est_weights(db, year), "locked": _year_locked(db, year)}
+
+@app.put("/api/rating-est-weights/{year}")
+def save_est_weights(year: int, body: EstWeightsUpdate, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+    """Choose the PAPs in Field Awards Establishment and their weights (RSSO/SuperAdmin).
+    The included PAPs' weights must add up to 100."""
+    year = _clean_year(year)
+    _refuse_if_locked(db, year)
+    ids = {r.id for r in db.execute(text("SELECT id FROM paps WHERE year = :y"), {"y": year}).fetchall()}
+    included = [p for p in body.paps if p.included]
+    if any(p.weight is None or p.weight <= 0 for p in included):
+        raise HTTPException(status_code=400, detail="Give every included PAP a weight above 0.")
+    total = sum(p.weight for p in included)
+    if included and abs(total - 100) > 0.01:
+        raise HTTPException(status_code=400, detail=f"The included PAPs' weights add up to {total:g}; they must add up to 100.")
+    try:
+        for p in body.paps:
+            if p.pap_id not in ids:
+                raise HTTPException(status_code=400, detail="Some PAPs are no longer in this year. Reload the page and try again.")
+            db.execute(text("UPDATE paps SET est_included = :i, est_weight = :w WHERE id = :id"),
+                       {"i": p.included, "w": p.weight, "id": p.pap_id})
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        raise server_error("Error saving the Establishment PAPs", e)
+    audit(db, "rating_est_weights.saved", actor=user, target=str(year), request=request)
+    return get_est_weights(year, user, db)
+
 @app.put("/api/rating-rounds/{year}")
 def save_rating_rounds(year: int, body: RoundsUpdate, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
     """Save round weights and survey domains (RSSO/SuperAdmin). Only rounds that exist
@@ -2845,6 +3040,8 @@ CHANGE_LABELS = {
     "output_deliverable": "Deliverable name", "start_date": "Due start date", "deadline": "Due end date",
     "activity_type": "Frequency", "month": "Month", "quarter": "Quarter",
     "response_rate_fillable": "Needs response rate", "rating_type": "Rated for",
+    "due_start": "Province due start date", "due_end": "Province due end date",
+    "coverage": "Provinces covered",
 }
 
 def _change_text(value) -> Optional[str]:
@@ -2896,7 +3093,7 @@ def get_pap_changes(pap_id: str, office: Optional[str] = None, limit: int = 300,
     if not db.execute(text("SELECT 1 FROM paps WHERE id = :id"), {"id": pap_id}).fetchone():
         raise HTTPException(status_code=404, detail="PAP not found")
     if user.portal_role == "PSO":
-        office = user.office
+        office = office if office in _user_offices(user) else user.office
     elif user.portal_role not in ("RSSO", "SuperAdmin"):
         raise HTTPException(status_code=403, detail="Not allowed.")
     limit = max(1, min(int(limit), 1000))
@@ -2921,7 +3118,7 @@ def _open_deliverables(db, pairs, today) -> list:
         return []
     pap_ids = list({p for p, _ in pairs})
     acts = db.execute(text("""
-        SELECT pm.id, pm.pap_id, pm.output_deliverable, pm.deadline, p.name AS pap_name
+        SELECT pm.id, pm.pap_id, pm.output_deliverable, pm.deadline, p.name AS pap_name, p.offices
         FROM pap_monitoring pm JOIN paps p ON p.id = pm.pap_id
         WHERE pm.pap_id IN :ids AND pm.deadline IS NOT NULL
     """).bindparams(bindparam("ids", expanding=True)), {"ids": pap_ids}).fetchall()
@@ -2930,18 +3127,24 @@ def _open_deliverables(db, pairs, today) -> list:
     subs = {
         (r.pap_monitoring_id, r.office): r
         for r in db.execute(text("""
-            SELECT pap_monitoring_id, office, actual_submission, extension_date FROM pap_submissions
+            SELECT pap_monitoring_id, office, actual_submission, extension_date, due_end FROM pap_submissions
             WHERE pap_monitoring_id IN :ids
         """).bindparams(bindparam("ids", expanding=True)), {"ids": [a.id for a in acts]}).fetchall()
     }
     wanted = set(pairs)
     out = []
     for a in acts:
-        for office in [o for p, o in wanted if p == a.pap_id]:
+        covered = _pap_coverage(a.offices)
+        for office in [o for p, o in wanted if p == a.pap_id and o in covered]:
             sub = subs.get((a.id, office))
             if sub and sub.actual_submission:
                 continue
-            due = _to_date(sub.extension_date) if sub and sub.extension_date else _to_date(a.deadline)
+            if sub and sub.extension_date:
+                due = _to_date(sub.extension_date)
+            elif sub and sub.due_end:
+                due = _to_date(sub.due_end)
+            else:
+                due = _to_date(a.deadline)
             days = (due - today).days
             if days < 0 or days <= DUE_SOON_DAYS:
                 out.append({
@@ -2971,7 +3174,7 @@ def get_notifications(user=Depends(verify_session), db: Session = Depends(get_db
     office = None
     if _is_office_head(user) and user.office in PSO_OFFICES:
         paps = db.execute(text("SELECT id FROM paps WHERE year = :y"), {"y": year}).fetchall()
-        items = _open_deliverables(db, [(p.id, user.office) for p in paps], today)
+        items = _open_deliverables(db, [(p.id, o) for p in paps for o in _user_offices(user)], today)
         by_pap = {}
         for it in items:
             e = by_pap.setdefault(it["pap_id"], {"pap_id": it["pap_id"], "pap_name": it["pap_name"], "overdue": 0, "due_soon": 0})
@@ -3057,14 +3260,16 @@ def get_pap_workload(pap_id: str, user=Depends(verify_session), db: Session = De
 def save_pap_workload(pap_id: str, office: str, body: WorkloadUpdate, request: Request, user=Depends(verify_session), db: Session = Depends(get_db)):
     """Save one province's workload and samples responded for a PAP. Rows left out stay
     as they are; a row with both values empty is cleared."""
-    if office not in PSO_OFFICES:
+    if office not in DOMAIN_OFFICES:
         raise HTTPException(status_code=400, detail=f"Unknown province: {office}")
     pap = db.execute(text(
-        "SELECT id, year, workload_enabled, workload_uniform FROM paps WHERE id = :id"
+        "SELECT id, year, workload_enabled, workload_uniform, offices FROM paps WHERE id = :id"
     ), {"id": pap_id}).fetchone()
     if not pap:
         raise HTTPException(status_code=404, detail="PAP not found")
-    if user.portal_role == "PSO" and user.office != office:
+    if office not in _pap_coverage(pap.offices):
+        raise HTTPException(status_code=400, detail=f"This PAP doesn't cover {office}.")
+    if user.portal_role == "PSO" and _province_of(office) != user.office:
         raise HTTPException(status_code=403, detail="PSO accounts can only enter workload for their own province.")
     _refuse_if_locked(db, pap.year)
     info = _rating_settings(db, pap.year)
@@ -3188,11 +3393,13 @@ def _fa_data(db, year: int, pap_ids=None):
     subs = {}
     if act_ids:
         rows = db.execute(text("""
-            SELECT pap_monitoring_id, office, actual_submission, nr_topics, df_error_pct, df_error_count, extension_date
+            SELECT pap_monitoring_id, office, actual_submission, nr_topics, df_error_pct, df_error_count, extension_date,
+                   due_end
             FROM pap_submissions WHERE pap_monitoring_id IN :ids
         """).bindparams(bindparam("ids", expanding=True)), {"ids": act_ids}).fetchall()
         subs = {(r.pap_monitoring_id, r.office): r for r in rows}
-    pstmt = text(f"SELECT p.id, p.name, p.fa_weight, p.workload_enabled, p.workload_uniform FROM paps p WHERE {where}")
+    pstmt = text(f"SELECT p.id, p.name, p.fa_weight, p.workload_enabled, p.workload_uniform, p.offices, "
+                 f"p.est_included, p.est_weight FROM paps p WHERE {where}")
     if pap_ids:
         pstmt = pstmt.bindparams(bindparam("ids", expanding=True))
     paps = {r.id: r for r in db.execute(pstmt, params).fetchall()}
@@ -3208,7 +3415,8 @@ def _score_activity(act, sub, settings, workload_total, today):
     g, h = settings["general"], settings["household"]
     kind = act.fa_output
     scale = h["nr_timeliness"] if kind == "NR" else h["df_timeliness"]
-    deadline = _to_date(act.deadline)
+    # The province's own due end date, if RSSO set one, else the deliverable's.
+    deadline = _to_date(sub.due_end) if sub and getattr(sub, "due_end", None) else _to_date(act.deadline)
     ext = _to_date(sub.extension_date) if sub and sub.extension_date else None
     due = ext or deadline
     actual = _to_date(sub.actual_submission) if sub and sub.actual_submission else None
@@ -3319,7 +3527,11 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
                     continue
             elif period in PERIOD_ORDER[:12] and PERIOD_ORDER.index(period) + 1 > end_month:
                 continue
+        pap_row = paps.get(pap_id)
+        covered = _pap_coverage(pap_row.offices if pap_row else None)
         for o in offices:
+            if o not in covered:
+                continue   # the PAP doesn't run in this province: left out, not counted as 0
             parts, pending = [], False
             for out, comp, key in weight_keys:
                 act = outs.get(out)
@@ -3389,9 +3601,9 @@ def get_pap_fa_scores(pap_id: str, user=Depends(verify_session), db: Session = D
     if user.portal_role == "PSO":
         if not _ratings_released(db, pap.year) and not _is_office_head(user):
             raise HTTPException(status_code=403, detail="Ratings for this year haven't been released yet.")
-        offices = [user.office] if user.office in PSO_OFFICES else []
+        offices = _user_offices(user)
     elif user.portal_role in ("RSSO", "SuperAdmin"):
-        offices = list(PSO_OFFICES)
+        offices = list(DOMAIN_OFFICES)
     else:
         raise HTTPException(status_code=403, detail="Not allowed.")
     if not offices:
@@ -3555,14 +3767,15 @@ def get_stats(user=Depends(verify_session), db: Session = Depends(get_db)):
                 text("SELECT COUNT(*) FROM paps WHERE year = :year"), {"year": year}
             ).scalar() or 0
             rows = db.execute(text("""
-                SELECT pm.deadline, ps.actual_submission AS submitted
+                SELECT COALESCE(ps.due_end, pm.deadline) AS deadline, ps.actual_submission AS submitted, p.offices
                 FROM pap_monitoring pm
                 JOIN paps p ON p.id = pm.pap_id
                 LEFT JOIN pap_submissions ps
                        ON ps.pap_monitoring_id = pm.id AND ps.office = :office
                 WHERE p.year = :year
             """), {"office": office, "year": year}).fetchall()
-            activities = [{"deadline": r.deadline, "submitted": r.submitted} for r in rows]
+            activities = [{"deadline": r.deadline, "submitted": r.submitted} for r in rows
+                          if office in _pap_coverage(r.offices)]
             result = {
                 "scope": "province",
                 "office": office,
