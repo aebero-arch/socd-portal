@@ -119,6 +119,9 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
 ### Establishment PAPs and weights
 `paps.est_included`, `paps.est_weight`; GET/PUT `/api/rating-est-weights/{year}` (PUT: included weights total 100). `EST_PO_WEIGHTS` suggests the 2026 PO weights by PAP name. UI `pap-config/rating-settings/est-weights-section.tsx` under the Establishment tab. Not yet used by the engine (scoring families come in E2+).
 
+### Establishment crops rubric (step E2)
+Tag: Field Awards → Establishment → `fa_output = "CROPS"` (`EST_OUTPUTS`, `_clean_est_output`). Settings `establishment.crops` (signed-day timeliness bands, `quantity_points`, `standards`, `standard_points`), merged per family in `_merge_settings`. Inputs `pap_submissions.est_quantity` ("all"|"half"|"less", NULL = all) and `est_standards` (JSON positions, NULL = all met); permissions `est_quantity`, `est_standards` (RSSO by default). Engine: `_score_crops` (each deliverable = one round, % of the rubric's maximum), `_in_review` (mid-year filter), Establishment block in `_fa_compute` → `provinces[o].establishment` {paps, rating, capped, weights_counted}, `est_rounds`, `domains`; Davao del Sur = simple average with Davao City; weights from `paps.est_weight` (included PAPs only); `categories.Establishment` feeds the overall. UI: `rating-type.tsx` (scoring family select), province tab inputs + `ScoreChips`, `fa-score.tsx` `CropsBreakdown`, Rating Settings → Establishment → Crops rubric, ratings page Establishment table, How page section 5.
+
 ### PAP Ratings page
 `app/(portal)/ratings/page.tsx` (GET `/api/fa-ratings/{year}?period=`), `app/(portal)/ratings/how/page.tsx` (from `getRatingSettings`); nav access "ratings".
 - `focal_persons`: main provincial focal persons from `pap_focal_persons`, average of

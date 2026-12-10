@@ -1,6 +1,6 @@
 "use client";
 
-import { FA_CATEGORIES, FA_OUTPUTS, matchFaCategory, matchFaOutput, ratingTypeUnset } from "@/lib/types";
+import { EST_OUTPUTS, FA_CATEGORIES, FA_OUTPUTS, matchEstOutput, matchFaCategory, matchFaOutput, ratingTypeUnset } from "@/lib/types";
 import type { RatingType } from "@/lib/types";
 
 /**
@@ -63,7 +63,8 @@ export function RatingTypePicker({
             disabled={disabled}
             onChange={(e) => {
               const category = matchFaCategory(e.target.value);
-              onChange({ ...value, fa_category: category, fa_output: category === "Household" ? value.fa_output : null });
+              // A tag belongs to its category: keep it only when the category stays the same.
+              onChange({ ...value, fa_category: category, fa_output: category === value.fa_category ? value.fa_output : null });
             }}
             className={selectCls}
           >
@@ -85,6 +86,23 @@ export function RatingTypePicker({
           >
             <option value="">No NR/DF tag</option>
             {FA_OUTPUTS.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        )}
+        {value.rate_field_awards && value.fa_category === "Establishment" && (
+          <select
+            aria-label="Establishment scoring family"
+            value={value.fa_output ?? ""}
+            disabled={disabled}
+            onChange={(e) => onChange({ ...value, fa_output: matchEstOutput(e.target.value) })}
+            className={selectCls}
+            title="How this deliverable is scored. Without one it isn't scored yet."
+          >
+            <option value="">No scoring family</option>
+            {EST_OUTPUTS.map((o) => (
               <option key={o.id} value={o.id}>
                 {o.label}
               </option>
@@ -128,7 +146,9 @@ export function RatingTypeBadges({ value, showUnset = true }: { value: Partial<R
     if (!showUnset) return null;
     return <span className={`${base} bg-amber-50 text-amber-700 border-amber-200`}>Rating not set</span>;
   }
-  const output = FA_OUTPUTS.find((o) => o.id === value.fa_output);
+  const output =
+    FA_OUTPUTS.find((o) => o.id === value.fa_output) ??
+    (value.fa_output === "CROPS" ? { id: "Crops" } : undefined);
   return (
     <>
       {value.rate_ipcr && <span className={`${base} bg-blue-50 text-blue-700 border-blue-200`}>IPCR</span>}

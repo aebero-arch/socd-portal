@@ -135,7 +135,16 @@ export const FA_OUTPUTS = [
   { id: "NR", label: "Narrative Report" },
   { id: "DF", label: "Data Files" },
 ] as const;
-export type FaOutput = (typeof FA_OUTPUTS)[number]["id"];
+/** An Establishment deliverable is tagged with its scoring family. */
+export const EST_OUTPUTS = [{ id: "CROPS", label: "Crops rubric" }] as const;
+export type FaOutput = (typeof FA_OUTPUTS)[number]["id"] | (typeof EST_OUTPUTS)[number]["id"];
+
+/** "CROPS" from Crops / Crops rubric (any case); null if none matches. */
+export function matchEstOutput(value: string | null | undefined): FaOutput | null {
+  const wanted = (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  if (wanted === "crops" || wanted === "crops rubric") return "CROPS";
+  return null;
+}
 
 /** "NR" / "DF" from NR, DF, Narrative Report or Data Files (any case); null if none matches. */
 export function matchFaOutput(value: string | null | undefined): FaOutput | null {
@@ -149,7 +158,8 @@ export type RatingType = {
   rate_ipcr: boolean;
   rate_field_awards: boolean;
   fa_category: FaCategory | null;
-  /** Household only: which output of its round this deliverable is; null = not a round output. */
+  /** Household: which output of its round this deliverable is (NR/DF). Establishment: its
+   * scoring family (CROPS). null = not tagged, so not scored. */
   fa_output: FaOutput | null;
   /** Listed for monitoring only (e.g. a training): never rated, by choice. */
   monitoring_only: boolean;
@@ -277,6 +287,10 @@ export type PapSubmission = {
   /** Field Awards DF: % of samples with errors, or the number with errors. */
   df_error_pct?: number | string | null;
   df_error_count?: number | null;
+  /** Establishment crops rubric: "all" | "half" | "less"; null = all (default). */
+  est_quantity?: "all" | "half" | "less" | null;
+  /** Establishment crops rubric: JSON list of standards met; null = all met (default). */
+  est_standards?: string | null;
   /** Approved extension: lateness counts from this date instead of the due end date. */
   extension_date?: string | null;
   /** This province's own due dates (RSSO), used instead of the deliverable's; null = the deliverable's. */
@@ -406,12 +420,37 @@ export type RatingSettings = {
     province_class: Record<string, string>;
     missing_output: "strict" | "reweight";
   };
+  /** Field Awards Establishment, one scoring family at a time. */
+  establishment: {
+    crops: CropsSettings;
+  };
   /** Who may edit each input besides SuperAdmin, who always may. */
   /** head: the head of a PSO office, for their own province, even where PSO is off. */
   permissions: Record<PermissionKey, { pso: boolean; rsso: boolean; head?: boolean }>;
 };
 
-export type PermissionKey = "actual_dates" | "nr_topics" | "error_rate" | "extension" | "workload";
+/** Crops rubric (RCSS:C, CrPS:E, PPS:E, CPS:E, MPCSRS:E): Timeliness + Quantity + Quality points. */
+export type CropsSettings = {
+  timeliness: {
+    /** Signed calendar days from the due date (negative = early); first band the submission is within. */
+    bands: { max_days: number; points: number }[];
+    later_points: number;
+    not_submitted_points: number;
+  };
+  quantity_points: { all: number; half: number; less: number };
+  standards: string[];
+  /** Points by number of standards met: index 0 = none … last = all. */
+  standard_points: number[];
+};
+
+export type PermissionKey =
+  | "actual_dates"
+  | "nr_topics"
+  | "error_rate"
+  | "extension"
+  | "workload"
+  | "est_quantity"
+  | "est_standards";
 
 export const PERMISSION_ROWS: { key: PermissionKey; label: string }[] = [
   { key: "actual_dates", label: "Actual start/end dates (NR / DF submission)" },
@@ -419,6 +458,8 @@ export const PERMISSION_ROWS: { key: PermissionKey; label: string }[] = [
   { key: "error_rate", label: "Data file error rate (or households with errors)" },
   { key: "extension", label: "Approved extension date" },
   { key: "workload", label: "Workload and samples responded" },
+  { key: "est_quantity", label: "Establishment: documents submitted" },
+  { key: "est_standards", label: "Establishment: standards met" },
 ];
 
 export type RatingSettingsInfo = {
@@ -452,6 +493,10 @@ export type FaTimeliness = {
   actual: string | null;
   day_count: "calendar" | "working";
   days_late?: number;
+  /** Establishment: signed days from the due date (negative = early). */
+  days?: number;
+  /** Most points this component can give (Household: 5). */
+  max?: number;
   /** Weekend days and holidays skipped when counting working days. */
   days_skipped?: number;
   band: string;
@@ -460,8 +505,22 @@ export type FaTimeliness = {
 export type FaQuality = {
   status: FaStatus;
   points: number | null;
-  kind: "topics" | "errors";
+  kind: "topics" | "errors" | "crops";
   band: string;
+  /** Most points this component can give (Household: 5). */
+  max?: number;
+  /** Crops rubric: the two parts of quality. */
+  quantity?: { status: FaStatus; points: number | null; max: number; band: string; choice?: "all" | "half" | "less"; default?: boolean };
+  standards?: {
+    status: FaStatus;
+    points: number | null;
+    max: number;
+    band: string;
+    names: string[];
+    total: number;
+    met?: number[];
+    default?: boolean;
+  };
   topics?: string[];
   topics_total?: number;
   covered?: number[];
@@ -475,9 +534,42 @@ export type FaQuality = {
 
 /** One deliverable in one province: points, or why there are none. */
 export type FaActivityScore =
-  | { timeliness: FaTimeliness; quality: FaQuality }
+  | {
+      timeliness: FaTimeliness;
+      quality: FaQuality;
+      /** Establishment scoring family ("crops"); absent for Household. */
+      family?: "crops";
+      total?: number | null;
+      max_total?: number;
+      /** Establishment: the deliverable's score in % (it is its own round). */
+      score?: number | null;
+    }
   | { status: "no_rules"; category: string }
-  | { status: "untagged" };
+  | { status: "untagged"; category?: string };
+
+/** One Establishment deliverable in one province or domain, as a round of its PAP. */
+export type FaEstRound = {
+  pap_id: string;
+  activity_id: string;
+  period: string;
+  family: "crops";
+  score: number | null;
+  unfinished: boolean;
+  status: "rated" | "pending" | "unfinished";
+};
+
+/** A PAP's Establishment score in a province (Davao del Sur: averaged with Davao City). */
+export type FaEstPap = {
+  pap_id: string;
+  pap_name: string;
+  weight?: number | null;
+  included?: boolean;
+  score: number | null;
+  rounds_rated: number;
+  rounds_total: number;
+  /** Per province/domain when more than one counted. */
+  domains?: Record<string, { score: number | null; rounds_rated: number; rounds_total: number }> | null;
+};
 
 export type FaRoundPart = {
   output: "NR" | "DF";
@@ -516,7 +608,16 @@ export type PapFaScores = {
   rounds: Record<string, FaRound[]>;
   /** province → this PAP's score */
   paps: Record<string, FaPapScore | null>;
-  settings: { decimals: number; weights: { tnr: number; qlnr: number; tdf: number; qldf: number }; missing_output: string };
+  /** province or domain → Establishment rounds of this PAP */
+  est_rounds?: Record<string, FaEstRound[]>;
+  /** province or domain → this PAP's Establishment score */
+  est_paps?: Record<string, FaEstPap | null>;
+  settings: {
+    decimals: number;
+    weights: { tnr: number; qlnr: number; tdf: number; qldf: number };
+    missing_output: string;
+    unfinished_rounds?: "leave_out" | "zero";
+  };
 };
 
 /** A number shown with the year's decimal places (trailing zeros dropped). */
@@ -538,6 +639,8 @@ export type FaProvinceRating = {
   categories: Record<string, number | null>;
   /** Overall Field Awards rating: category ratings weighted by category weights (%). */
   overall: number | null;
+  /** Establishment: included PAPs' scores and the category rating (%). */
+  establishment?: { paps: FaEstPap[]; rating: number | null; capped: boolean; weights_counted: number };
 };
 
 export type FaFocalRating = {

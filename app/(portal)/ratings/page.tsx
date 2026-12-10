@@ -7,7 +7,7 @@ import YearSelect from "@/components/year-select";
 import { getFaRatings } from "@/lib/fa-actions";
 import { getReleasedYears } from "@/lib/rating-release";
 import { fmtNum, pickYear } from "@/lib/types";
-import type { FaProvinceRating, FaRatingsReport } from "@/lib/types";
+import type { FaEstPap, FaProvinceRating, FaRatingsReport } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -95,7 +95,11 @@ export default async function RatingsPage({ searchParams }: Props) {
 function Report({ data }: { data: FaRatingsReport }) {
   const d = data.settings.decimals;
   const offices = Object.keys(data.provinces);
-  const categories = Object.entries(data.settings.category_weights).filter(([, w]) => w > 0);
+  // Categories with a weight, plus any that already have a rating (shown with weight 0 so
+  // RSSO sees them before giving them a share of the overall rating).
+  const categories = Object.entries(data.settings.category_weights).filter(
+    ([c, w]) => w > 0 || offices.some((o) => data.provinces[o].categories[c] != null)
+  );
 
   return (
     <>
@@ -116,7 +120,8 @@ function Report({ data }: { data: FaRatingsReport }) {
           <tbody>
             {offices.map((o) => {
               const p = data.provinces[o];
-              const rated = p.paps.filter((x) => x.score != null).length;
+              const est = p.establishment?.paps ?? [];
+              const rated = p.paps.filter((x) => x.score != null).length + est.filter((x) => x.score != null).length;
               return (
                 <tr key={o} className="border-b border-border/50 last:border-0">
                   <td className="px-4 py-2.5">
@@ -131,7 +136,7 @@ function Report({ data }: { data: FaRatingsReport }) {
                     </td>
                   ))}
                   <td className="px-4 py-2.5 text-right font-mono text-xs text-ink-400">
-                    {rated} of {p.paps.length}
+                    {rated} of {p.paps.length + est.length}
                   </td>
                 </tr>
               );
@@ -140,7 +145,8 @@ function Report({ data }: { data: FaRatingsReport }) {
         </table>
       </section>
       <p className="text-[11px] text-ink-400 -mt-3">
-        Overall = category ratings weighted as set in Rating Settings → General; categories without a rating are left out.
+        Overall = category ratings weighted as set in Rating Settings → General; categories without a rating, or with
+        a weight of 0, add nothing.
         {data.settings.apply_pcw ? " Household ratings include the province class weight (PCW)." : ""}
         {data.settings.unfinished_rounds === "zero"
           ? " Rounds still waiting for a score count their missing parts as 0."
@@ -156,8 +162,8 @@ function Report({ data }: { data: FaRatingsReport }) {
           <h2 className="font-display font-semibold text-base text-ink">Focal persons</h2>
           <p className="mt-0.5 text-xs text-ink-400">
             Each provincial focal person&apos;s rating is the plain average of the PAP scores they handle in their
-            province; every PAP counts equally. Alternates aren&apos;t rated. Regional focal persons will have their own
-            rating.
+            province (Household and Establishment); every PAP counts equally. Alternates aren&apos;t rated. Regional
+            focal persons will have their own rating.
           </p>
         </div>
         {data.focal_persons.length === 0 ? (
@@ -204,6 +210,7 @@ function Report({ data }: { data: FaRatingsReport }) {
 
 function ProvinceCard({ office, p, decimals: d, applyPcw }: { office: string; p: FaProvinceRating; decimals: number; applyPcw: boolean }) {
   const weightTotal = p.paps.reduce((s, x) => s + (x.score != null && x.weight ? x.weight : 0), 0);
+  const est = p.establishment;
   return (
     <section id={provinceId(office)} className="rounded-xl border border-border bg-surface p-5 space-y-3 scroll-mt-20">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
@@ -217,6 +224,12 @@ function ProvinceCard({ office, p, decimals: d, applyPcw }: { office: string; p:
             </span>
           )}
           {!applyPcw && p.capped && <span className="text-xs text-ink-400"> (capped at 100%)</span>}
+          {est && est.paps.length > 0 && (
+            <>
+              <span className="text-ink-400"> · </span>Establishment {pct(est.rating, d)}
+              {est.capped && <span className="text-xs text-ink-400"> (capped at 100%)</span>}
+            </>
+          )}
         </p>
       </div>
       {p.paps.length === 0 ? (
@@ -226,7 +239,7 @@ function ProvinceCard({ office, p, decimals: d, applyPcw }: { office: string; p:
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left font-mono text-[10px] uppercase tracking-wider text-ink-400 border-b border-border">
-                <th className="py-2 pr-3 font-medium">PAP</th>
+                <th className="py-2 pr-3 font-medium">Household PAP</th>
                 <th className="py-2 px-3 font-medium text-right">Weight</th>
                 <th className="py-2 px-3 font-medium text-right">Score</th>
                 <th className="py-2 px-3 font-medium text-right">Rounds rated</th>
@@ -261,6 +274,72 @@ function ProvinceCard({ office, p, decimals: d, applyPcw }: { office: string; p:
         PAP score = average of its rated rounds. Household = Σ score × weight ÷ Σ weight
         {weightTotal ? ` (weights counted: ${fmtNum(weightTotal)})` : ""}; PAPs without a score or weight are left out.
       </p>
+      {est && est.paps.length > 0 && <EstablishmentTable office={office} paps={est.paps} weightsCounted={est.weights_counted} decimals={d} />}
     </section>
+  );
+}
+
+function EstablishmentTable({
+  office,
+  paps,
+  weightsCounted,
+  decimals: d,
+}: {
+  office: string;
+  paps: FaEstPap[];
+  weightsCounted: number;
+  decimals: number;
+}) {
+  return (
+    <div className="pt-2 space-y-2">
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left font-mono text-[10px] uppercase tracking-wider text-ink-400 border-b border-border">
+              <th className="py-2 pr-3 font-medium">Establishment PAP</th>
+              <th className="py-2 px-3 font-medium text-right">Weight</th>
+              <th className="py-2 px-3 font-medium text-right">Score</th>
+              <th className="py-2 px-3 font-medium text-right">Rounds rated</th>
+              <th className="py-2 pl-3 font-medium text-right">Share of Establishment</th>
+            </tr>
+          </thead>
+          <tbody>
+            {paps.map((x) => (
+              <tr key={x.pap_id} className="border-b border-border/50 last:border-0 align-top">
+                <td className="py-2 pr-3">
+                  <Link href={`/monitoring/${x.pap_id}`} className="text-ink hover:text-accent">
+                    {x.pap_name}
+                  </Link>
+                  {x.domains && (
+                    <span className="block text-[11px] text-ink-400">
+                      {Object.entries(x.domains)
+                        .map(([o, v]) => `${o === office ? office : o} ${v.score == null ? "—" : `${fmtNum(v.score, d)}%`}`)
+                        .join(" · ")}{" "}
+                      (averaged)
+                    </span>
+                  )}
+                  {!x.included && <span className="block text-[11px] text-amber-700">Not included in Establishment yet</span>}
+                </td>
+                <td className="py-2 px-3 text-right font-mono text-xs">{x.weight == null ? "—" : fmtNum(x.weight)}</td>
+                <td className="py-2 px-3 text-right">{pct(x.score, d)}</td>
+                <td className="py-2 px-3 text-right font-mono text-xs text-ink-400">
+                  {x.rounds_rated} of {x.rounds_total}
+                </td>
+                <td className="py-2 pl-3 text-right font-mono text-xs">
+                  {x.score != null && x.weight && weightsCounted
+                    ? `${fmtNum((x.score * x.weight) / weightsCounted, d)} pts`
+                    : "—"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-[11px] text-ink-400">
+        Each Establishment deliverable is its own round. PAP score = average of its rounds (Davao del Sur and Davao City
+        averaged). Establishment = Σ score × weight ÷ Σ weight
+        {weightsCounted ? ` (weights counted: ${fmtNum(weightsCounted)})` : ""}, over the included PAPs this province runs.
+      </p>
+    </div>
   );
 }

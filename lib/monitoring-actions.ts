@@ -257,6 +257,9 @@ export async function upsertSubmission(
     /** This province's own due dates (RSSO); "" for both goes back to the deliverable's. */
     due_start?: string | null;
     due_end?: string | null;
+    /** Establishment crops rubric (RSSO); null = the default (all documents / all standards met). */
+    est_quantity?: "all" | "half" | "less" | null;
+    est_standards?: number[] | null;
   }
 ): Promise<{ success: boolean; error?: string }> {
   try {

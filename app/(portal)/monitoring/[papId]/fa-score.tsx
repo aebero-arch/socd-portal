@@ -8,17 +8,25 @@ import type { FaActivityScore, FaQuality, FaRound, FaTimeliness, PapActivity, Pa
 
 const date = (iso: string | null | undefined) => (iso ? fmtDateRange(null, iso) : "—");
 
+/** "4 points" (Household, out of 5) or "25 of 30 points" (Establishment). */
+function pts(points: number | null | undefined, max?: number) {
+  return max && max !== 5 ? `${fmtNum(points)} of ${fmtNum(max)} points` : `${fmtNum(points)} points`;
+}
+
 /** A short line for hovering over a points cell. */
 function summary(kind: "timeliness" | "quality", r: FaTimeliness | FaQuality): string {
   if (r.status === "pending") return `Not rated yet: ${r.band}`;
-  if (r.status === "not_submitted") return `${fmtNum(r.points)} points: not submitted`;
+  if (r.status === "not_submitted") return `${pts(r.points, r.max)}: not submitted`;
   if (kind === "timeliness") {
     const t = r as FaTimeliness;
-    return `${fmtNum(t.points)} points: ${t.band} (due ${date(t.extension ?? t.due)}, submitted ${date(t.actual)})`;
+    return `${pts(t.points, t.max)}: ${t.band} (due ${date(t.extension ?? t.due)}, submitted ${date(t.actual)})`;
   }
   const q = r as FaQuality;
-  if (q.kind === "topics") return `${fmtNum(q.points)} points: ${q.band}`;
-  return `${fmtNum(q.points)} points: ${fmtNum(q.error_pct, 2)}% with errors (${q.band})`;
+  if (q.kind === "crops") {
+    return `${pts(q.points, q.max)}: documents ${pts(q.quantity?.points, q.quantity?.max)}, standards ${pts(q.standards?.points, q.standards?.max)} (${q.band})`;
+  }
+  if (q.kind === "topics") return `${pts(q.points)}: ${q.band}`;
+  return `${pts(q.points)}: ${fmtNum(q.error_pct, 2)}% with errors (${q.band})`;
 }
 
 /**
@@ -47,6 +55,8 @@ export function FaPointsCell({
     const title =
       score.status === "no_rules"
         ? `Rules for ${score.category} are not set up yet`
+        : score.category === "Establishment"
+        ? "Choose this deliverable's scoring family (e.g. Crops rubric) in PAP Configuration to rate it"
         : "Tag this deliverable as Narrative Report or Data Files to rate it";
     return (
       <span className="text-xs text-ink-400/40" title={title}>
@@ -56,11 +66,13 @@ export function FaPointsCell({
   }
   const r = score[kind];
   const pending = r.status === "pending";
+  // Household points are out of 5; Establishment components have their own maximum.
+  const ratio = (r.points ?? 0) / (r.max || 5);
   const tone = pending
     ? "text-ink-400/60 border-transparent"
-    : r.points! >= 4
+    : ratio >= 0.8
     ? "text-emerald-700 border-emerald-200 bg-emerald-50"
-    : r.points! >= 2
+    : ratio >= 0.4
     ? "text-amber-700 border-amber-200 bg-amber-50"
     : "text-red-700 border-red-200 bg-red-50";
   return (
@@ -118,6 +130,9 @@ export function FaBreakdownDialog({
   const score = scores.activities[activity.id]?.[office];
   const decimals = scores.settings.decimals;
   if (!score || "status" in score) return null;
+  if (score.family === "crops") {
+    return <CropsBreakdown activity={activity} office={office} score={score} scores={scores} year={year} onClose={onClose} />;
+  }
   const { timeliness: t, quality: q } = score;
   const isNR = activity.fa_output === "NR";
   const outputName = isNR ? "Narrative Report" : "Data Files";
@@ -233,6 +248,121 @@ export function FaBreakdownDialog({
               {" "}
               (average of {pap.rounds_rated} rated round{pap.rounds_rated === 1 ? "" : "s"} of {pap.rounds_total}
               {pap.weight != null ? `; counts for ${fmtNum(pap.weight)} of the 100 Household points` : "; no PAP weight set yet"})
+            </span>
+          </section>
+        )}
+
+        <Link
+          href={`/ratings/how?year=${year}`}
+          className="inline-flex items-center gap-1.5 text-xs font-mono text-ink-400 hover:text-accent"
+        >
+          <BookOpen size={13} /> How ratings are computed
+        </Link>
+      </div>
+    </Dialog>
+  );
+}
+
+/** The crops rubric computation for one Establishment deliverable in one province or domain. */
+function CropsBreakdown({
+  activity,
+  office,
+  score,
+  scores,
+  year,
+  onClose,
+}: {
+  activity: PapActivity;
+  office: string;
+  score: Extract<FaActivityScore, { timeliness: FaTimeliness }>;
+  scores: PapFaScores;
+  year: number;
+  onClose: () => void;
+}) {
+  const decimals = scores.settings.decimals;
+  const { timeliness: t, quality: q } = score;
+  const qn = q.quantity;
+  const st = q.standards;
+  const pap = scores.est_paps?.[office] ?? null;
+  const days = t.days;
+  return (
+    <Dialog title={`${activity.output_deliverable} · ${office}`} onClose={onClose} size="lg">
+      <div className="space-y-5">
+        <p className="text-xs text-ink-400">
+          Establishment · crops rubric: Timeliness + Quantity + Quality. This deliverable is its own round.
+        </p>
+        <section>
+          <h3 className="text-xs font-mono uppercase tracking-wider text-ink-400 mb-1">
+            Timeliness <span className="normal-case tracking-normal">→ {t.points == null ? "not yet" : pts(t.points, t.max)}</span>
+          </h3>
+          <Row label="Due end date">
+            {date(t.due)}
+            {t.extension && <span className="text-purple-700"> · extended to {date(t.extension)}</span>}
+          </Row>
+          <Row label="Actual end date">{t.actual ? date(t.actual) : "not submitted"}</Row>
+          {days != null && (
+            <Row label="Days">
+              {days < 0 ? `${-days} calendar day${days === -1 ? "" : "s"} early` : days === 0 ? "on the due date" : `${days} calendar day${days === 1 ? "" : "s"} late`}
+              {t.extension ? ", counted from the extension" : ""}
+            </Row>
+          )}
+          <Row label="Band">{t.band}</Row>
+        </section>
+
+        <section>
+          <h3 className="text-xs font-mono uppercase tracking-wider text-ink-400 mb-1">
+            Quantity: documents submitted{" "}
+            <span className="normal-case tracking-normal">→ {qn?.points == null ? "not yet" : pts(qn.points, qn.max)}</span>
+          </h3>
+          <Row label="Submitted">
+            {qn?.band ?? "—"}
+            {qn?.default ? " (default)" : ""}
+          </Row>
+        </section>
+
+        <section>
+          <h3 className="text-xs font-mono uppercase tracking-wider text-ink-400 mb-1">
+            Quality: standards met{" "}
+            <span className="normal-case tracking-normal">→ {st?.points == null ? "not yet" : pts(st.points, st.max)}</span>
+          </h3>
+          {st?.status === "rated" ? (
+            <ul className="space-y-1 py-1">
+              {st.names.map((name, i) => {
+                const yes = st.met?.includes(i);
+                return (
+                  <li key={i} className={`flex items-start gap-2 text-sm ${yes ? "text-ink" : "text-ink-400"}`}>
+                    {yes ? <Check size={14} className="mt-0.5 text-emerald-600" /> : <X size={14} className="mt-0.5" />}
+                    {name}
+                  </li>
+                );
+              })}
+              {st.default && <li className="text-[11px] text-ink-400">All met by default until RSSO unticks one.</li>}
+            </ul>
+          ) : (
+            <Row label="Standards">{st?.band ?? "—"}</Row>
+          )}
+        </section>
+
+        <section className="rounded-md border border-border bg-surface px-3 py-2 text-sm">
+          {score.total == null ? (
+            <span className="text-ink-400">The deliverable is scored once it is submitted or overdue.</span>
+          ) : (
+            <>
+              Score = ({fmtNum(t.points)} + {fmtNum(qn?.points)} + {fmtNum(st?.points)}) ÷ {fmtNum(score.max_total)} × 100 ={" "}
+              <span className="font-mono font-semibold">{fmtNum(score.score, decimals)}%</span>
+            </>
+          )}
+        </section>
+
+        {pap && (
+          <section className="rounded-md border border-border bg-surface px-3 py-2 text-sm">
+            <span className="text-ink-400">{pap.pap_name} Establishment score for {office}: </span>
+            <span className="font-mono font-semibold">{pap.score == null ? "not yet" : `${fmtNum(pap.score, decimals)}%`}</span>
+            <span className="text-ink-400">
+              {" "}
+              (average of {pap.rounds_rated} scored round{pap.rounds_rated === 1 ? "" : "s"} of {pap.rounds_total}
+              {pap.domains ? "; Davao del Sur and Davao City averaged" : ""}
+              {pap.weight != null ? `; weight ${fmtNum(pap.weight)} in Establishment` : pap.included === false ? "; not included in Establishment yet" : ""})
             </span>
           </section>
         )}

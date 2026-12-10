@@ -6,7 +6,7 @@ import { Lock, Plus, Save, Trash2, Check, AlertCircle } from "lucide-react";
 import { useSaveStatus } from "@/lib/form-status";
 import { saveRatingSettings } from "@/lib/rating-settings-actions";
 import { FA_CATEGORIES, PERMISSION_ROWS, PSO_OFFICES } from "@/lib/types";
-import type { PortalRole, RatingSettings, RatingSettingsInfo, TimelinessScale } from "@/lib/types";
+import type { CropsSettings, PortalRole, RatingSettings, RatingSettingsInfo, TimelinessScale } from "@/lib/types";
 
 const inputCls =
   "rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50";
@@ -183,10 +183,206 @@ function TimelinessEditor({
   );
 }
 
+/** "2 days early", "on the due date", "3 days late" for a signed day count. */
+function signedDays(d: number) {
+  if (Number.isNaN(d)) return "…";
+  if (d < 0) return `${-d} day${d === -1 ? "" : "s"} early`;
+  if (d === 0) return "the due date";
+  return `${d} day${d === 1 ? "" : "s"} late`;
+}
+
+/** Crops rubric: signed-days timeliness bands, quantity points, standards and their points. */
+function CropsEditor({
+  crops,
+  onChange,
+  disabled,
+}: {
+  crops: CropsSettings;
+  onChange: (c: CropsSettings) => void;
+  disabled: boolean;
+}) {
+  const ts = crops.timeliness;
+  const setTs = (patch: Partial<CropsSettings["timeliness"]>) => onChange({ ...crops, timeliness: { ...ts, ...patch } });
+  const setBand = (i: number, key: "max_days" | "points", v: number) =>
+    setTs({ bands: ts.bands.map((b, j) => (j === i ? { ...b, [key]: v } : b)) });
+  const tMax = Math.max(...ts.bands.map((b) => b.points), ts.later_points);
+  const qnMax = Math.max(crops.quantity_points.all, crops.quantity_points.half, crops.quantity_points.less);
+  const qlMax = Math.max(...crops.standard_points);
+  const total = tMax + qnMax + qlMax;
+
+  function setStandards(names: string[]) {
+    // One points entry per number met, from none to all; "all" keeps its points.
+    const old = crops.standard_points;
+    const allPoints = old[old.length - 1] ?? 45;
+    const points = Array.from({ length: names.length + 1 }, (_, i) => {
+      if (i === names.length) return allPoints;
+      if (i < old.length - 1) return old[i];
+      return old[Math.max(0, old.length - 2)] ?? 0;
+    });
+    onChange({ ...crops, standards: names, standard_points: points });
+  }
+
+  return (
+    <div className="space-y-5">
+      <p className="text-xs text-ink-400">
+        For deliverables tagged Field Awards → Establishment → Crops rubric (RCSS:C, CrPS:E, PPS:E, CPS:E, MPCSRS:E). A
+        deliverable&apos;s score = (Timeliness + Quantity + Quality) ÷ {Number.isNaN(total) ? "…" : total} × 100. Each
+        deliverable is its own round; a PAP&apos;s score is the average of its rounds, and Davao City is averaged with
+        Davao del Sur.
+      </p>
+      <Field
+        label={`Timeliness (up to ${Number.isNaN(tMax) ? "…" : tMax} points)`}
+        hint="Calendar days from the due date (or the extension). Use a negative number for days early: −2 means 2 or more days early."
+      >
+        <div className="space-y-1.5">
+          {ts.bands.map((b, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-ink-400 w-24">{i === 0 ? "Up to" : "Then up to"}</span>
+              <Num label={`Crops band ${i + 1} days`} value={b.max_days} min={-60} max={365} disabled={disabled} onChange={(v) => setBand(i, "max_days", v)} />
+              <span className="text-ink-400 w-32">({signedDays(b.max_days)}) →</span>
+              <Num label={`Crops band ${i + 1} points`} value={b.points} min={0} max={100} disabled={disabled} onChange={(v) => setBand(i, "points", v)} />
+              <span className="text-ink-400">points</span>
+              {ts.bands.length > 1 && (
+                <button
+                  type="button"
+                  aria-label={`Remove crops band ${i + 1}`}
+                  disabled={disabled}
+                  onClick={() => setTs({ bands: ts.bands.filter((_, j) => j !== i) })}
+                  className="p-1 text-ink-400 hover:text-red-500 cursor-pointer disabled:opacity-40"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
+          ))}
+          <button
+            type="button"
+            disabled={disabled || ts.bands.length >= 10}
+            className={smallBtn}
+            onClick={() => {
+              const last = ts.bands[ts.bands.length - 1];
+              setTs({ bands: [...ts.bands, { max_days: (last?.max_days ?? 0) + 1, points: 0 }] });
+            }}
+          >
+            <Plus size={12} /> Add band
+          </button>
+          <div className="flex flex-wrap items-center gap-2 text-sm pt-1">
+            <span className="text-ink-400 w-24">Later than that</span>
+            <Num label="Crops later points" value={ts.later_points} min={0} max={100} disabled={disabled} onChange={(v) => setTs({ later_points: v })} />
+            <span className="text-ink-400">points</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-ink-400 w-24">Not submitted</span>
+            <Num label="Crops not submitted points" value={ts.not_submitted_points} min={0} max={100} disabled={disabled} onChange={(v) => setTs({ not_submitted_points: v })} />
+            <span className="text-ink-400">points</span>
+          </div>
+        </div>
+      </Field>
+
+      <Field label={`Quantity: documents submitted (up to ${Number.isNaN(qnMax) ? "…" : qnMax} points)`} hint="Not submitted scores 0. RSSO picks the band; it is All by default once submitted.">
+        <div className="space-y-1.5">
+          {(
+            [
+              ["all", "All required documents"],
+              ["half", "50% or more, not all"],
+              ["less", "Less than 50%"],
+            ] as const
+          ).map(([key, label]) => (
+            <div key={key} className="flex items-center gap-2 text-sm">
+              <span className="text-ink-700 w-48">{label}</span>
+              <Num
+                label={`Crops quantity ${label}`}
+                value={crops.quantity_points[key]}
+                min={0}
+                max={100}
+                disabled={disabled}
+                onChange={(v) => onChange({ ...crops, quantity_points: { ...crops.quantity_points, [key]: v } })}
+              />
+              <span className="text-ink-400">points</span>
+            </div>
+          ))}
+        </div>
+      </Field>
+
+      <Field label={`Quality: standards met (up to ${Number.isNaN(qlMax) ? "…" : qlMax} points)`} hint="All are met by default; RSSO unticks the ones the output tables fail.">
+        <div className="space-y-1.5">
+          {crops.standards.map((name, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <input
+                type="text"
+                aria-label={`Standard ${i + 1}`}
+                value={name}
+                disabled={disabled}
+                onChange={(e) => setStandards(crops.standards.map((x, j) => (j === i ? e.target.value : x)))}
+                className="flex-1 rounded-md border border-border bg-background px-2 py-1 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50"
+              />
+              {crops.standards.length > 1 && (
+                <button
+                  type="button"
+                  aria-label={`Remove standard ${i + 1}`}
+                  disabled={disabled}
+                  onClick={() => setStandards(crops.standards.filter((_, j) => j !== i))}
+                  className="p-1 text-ink-400 hover:text-red-500 cursor-pointer disabled:opacity-40"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
+          ))}
+          <button
+            type="button"
+            className={smallBtn}
+            disabled={disabled || crops.standards.length >= 5}
+            onClick={() => setStandards([...crops.standards, ""])}
+          >
+            <Plus size={12} /> Add standard
+          </button>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-3">
+          {crops.standard_points.map((pt, i) => (
+            <label key={i} className="flex items-center gap-1.5 text-sm">
+              <span className="text-ink-700">{i === crops.standards.length ? `All ${i}` : i === 0 ? "None" : `${i}`} met</span>
+              <Num
+                label={`Points for ${i} standards met`}
+                value={pt}
+                min={0}
+                max={100}
+                disabled={disabled}
+                onChange={(v) => onChange({ ...crops, standard_points: crops.standard_points.map((x, j) => (j === i ? v : x)) })}
+              />
+            </label>
+          ))}
+        </div>
+      </Field>
+    </div>
+  );
+}
+
 /** Problems the page can spot before saving (the API checks them again). */
 function problems(s: RatingSettings): string[] {
   const out: string[] = [];
   const nums = (xs: number[]) => xs.some((x) => Number.isNaN(x));
+  const crops = s.establishment?.crops;
+  if (crops) {
+    const days = crops.timeliness.bands.map((b) => b.max_days);
+    if (
+      nums([
+        ...days,
+        ...crops.timeliness.bands.map((b) => b.points),
+        crops.timeliness.later_points,
+        crops.timeliness.not_submitted_points,
+        crops.quantity_points.all,
+        crops.quantity_points.half,
+        crops.quantity_points.less,
+        ...crops.standard_points,
+      ])
+    ) {
+      out.push("Crops rubric: fill in every number.");
+    } else if (days.some((d, i) => i > 0 && d <= days[i - 1])) {
+      out.push("Crops rubric timeliness: list the bands from earliest to latest, each different.");
+    }
+    if (crops.standards.some((t) => !t.trim())) out.push("Every crops rubric standard needs a name.");
+  }
   const h = s.household;
   const w = h.weights;
   if (nums([w.tnr, w.qlnr, w.tdf, w.qldf]) || Math.abs(w.tnr + w.qlnr + w.tdf + w.qldf - 100) > 0.001) {
@@ -266,6 +462,8 @@ export default function RatingSettingsClient({
     setSettings((s) => ({ ...s, general: { ...s.general, ...patch } }));
   const setHousehold = (patch: Partial<RatingSettings["household"]>) =>
     setSettings((s) => ({ ...s, household: { ...s.household, ...patch } }));
+  const setCrops = (crops: CropsSettings) =>
+    setSettings((s) => ({ ...s, establishment: { ...(s.establishment ?? {}), crops } }));
 
   const weightTotal = h.weights.tnr + h.weights.qlnr + h.weights.tdf + h.weights.qldf;
   const categoryWeights = { ...DEFAULT_CATEGORY_WEIGHTS, ...(g.category_weights ?? {}) };
@@ -825,9 +1023,14 @@ export default function RatingSettingsClient({
       {/* Establishment: which PAPs count, and their weights. Scoring rules come family by family. */}
       <div className={tab === "establishment" ? "space-y-5" : "hidden"}>
         {establishmentExtra}
+        {settings.establishment?.crops && (
+          <Section title="Crops rubric" lead="Saved with the button at the bottom right, like the other settings on this page.">
+            <CropsEditor crops={settings.establishment.crops} onChange={setCrops} disabled={disabled} />
+          </Section>
+        )}
         <div className="rounded-xl border border-dashed border-border bg-surface px-5 py-6 text-center text-sm text-ink-400">
-          Scoring rules for Establishment come next, one family at a time, starting with the crops rubric (RCSS:C,
-          CrPS:E, PPS:E, CPS:E, MPCSRS:E).
+          More scoring families come one at a time: LPS:E and LaPAD next, then MISSI/PPS, ASPBI/STEP, the administrative
+          data, QSPBI, CFS and price surveys.
         </div>
       </div>
 

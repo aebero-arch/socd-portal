@@ -224,6 +224,15 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
   const canTopics = mayEdit(userRole, settings, "nr_topics", isHead);
   const canErrors = mayEdit(userRole, settings, "error_rate", isHead);
   const canExtension = mayEdit(userRole, settings, "extension", isHead);
+  // Establishment crops rubric: documents submitted and standards met (RSSO by default).
+  const isCrops = activity.rate_field_awards && activity.fa_category === "Establishment" && activity.fa_output === "CROPS";
+  const standardNames = settings?.establishment?.crops.standards ?? [];
+  const canQuantity = mayEdit(userRole, settings, "est_quantity", isHead);
+  const canStandards = mayEdit(userRole, settings, "est_standards", isHead);
+  const initialQuantity = submission?.est_quantity ?? null;
+  const [quantity, setQuantity] = useState<"all" | "half" | "less" | null>(initialQuantity);
+  const initialStandards = parseTopics(submission?.est_standards);
+  const [standardsMet, setStandardsMet] = useState<number[] | null>(initialStandards);
   const initialTopics = parseTopics(submission?.nr_topics);
   const [topics, setTopics] = useState<number[] | null>(initialTopics);
   const initialPct = submission?.df_error_pct != null ? String(Number(submission.df_error_pct)) : "";
@@ -291,6 +300,12 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
         return fail(`${sampleLabel} with errors (${v}) can't be more than the workload (${totalSamples}).`);
       }
       patch.df_error_count = v;
+    }
+    if (isCrops && quantity !== initialQuantity) {
+      patch.est_quantity = quantity;
+    }
+    if (isCrops && JSON.stringify(standardsMet) !== JSON.stringify(initialStandards)) {
+      patch.est_standards = standardsMet;
     }
     if (activity.rate_field_awards && extension !== initialExt) {
       if (extension && effectiveDeadline && extension <= effectiveDeadline) {
@@ -545,6 +560,70 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
               </div>
             )}
 
+            {isCrops && (
+              <>
+                <div>
+                  <label className={labelCls}>Documents submitted (quantity)</label>
+                  <select
+                    value={quantity ?? "all"}
+                    disabled={!canQuantity}
+                    onChange={(e) => {
+                      const v = e.target.value as "all" | "half" | "less";
+                      setQuantity(v === "all" && initialQuantity === null ? null : v);
+                    }}
+                    className={inputCls}
+                  >
+                    <option value="all">All required documents</option>
+                    <option value="half">50% or more, not all</option>
+                    <option value="less">Less than 50%</option>
+                  </select>
+                  <p className="mt-1 text-[11px] text-ink-400">
+                    {quantity === null ? "All, by default once submitted. " : ""}
+                    For RCSS:C, count the six documents (data files, output tables, compiling systems, narrative report,
+                    spot-check forms, supervisor&apos;s reports).
+                    {!canQuantity && " Your account can't change this."}
+                  </p>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label className={labelCls}>Standards met (quality)</label>
+                    {standardsMet !== null && canStandards && (
+                      <button type="button" onClick={() => setStandardsMet(null)} className="text-[10px] text-ink-400 hover:text-accent cursor-pointer">
+                        Reset to all met
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-1">
+                    {standardNames.map((name, i) => (
+                      <label
+                        key={i}
+                        className={`flex items-start gap-2 text-sm ${canStandards ? "text-ink cursor-pointer" : "text-ink-400 opacity-60 cursor-not-allowed"}`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="mt-0.5"
+                          checked={standardsMet === null || standardsMet.includes(i)}
+                          disabled={!canStandards}
+                          onChange={(e) => {
+                            // Unticking starts from "all met" (the default).
+                            const cur = standardsMet ?? standardNames.map((_, j) => j);
+                            setStandardsMet(e.target.checked ? [...cur, i].sort((a, b) => a - b) : cur.filter((x) => x !== i));
+                          }}
+                        />
+                        {name}
+                      </label>
+                    ))}
+                  </div>
+                  <p className="mt-1 text-[11px] text-ink-400">
+                    {standardsMet === null
+                      ? "All met (default). Untick any standard the output tables fail."
+                      : `${standardsMet.length} of ${standardNames.length} met.`}
+                    {!canStandards && " Your account can't change this."}
+                  </p>
+                </div>
+              </>
+            )}
+
             <div>
               <label className={labelCls}>Approved extension (new due date)</label>
               <input
@@ -592,10 +671,26 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
   );
 }
 
-/** Small labels for a Household deliverable's entered scores: topics covered, errors. */
+/** Small labels for a deliverable's entered scores: topics covered, errors, documents, standards. */
 function ScoreChips({ act, sub, settings }: { act: PapActivity; sub?: PapSubmission; settings: RatingSettings | null }) {
-  if (!act.rate_field_awards || act.fa_category !== "Household" || !sub) return null;
+  if (!act.rate_field_awards || !sub) return null;
   const chip = "text-[9px] px-1.5 py-0.5 rounded border font-mono whitespace-nowrap bg-surface text-ink-700 border-border";
+  if (act.fa_category === "Establishment" && act.fa_output === "CROPS") {
+    const met = parseTopics(sub.est_standards);
+    const docs = sub.est_quantity === "half" ? "Docs ≥50%" : sub.est_quantity === "less" ? "Docs <50%" : null;
+    if (!docs && met === null) return null;
+    return (
+      <>
+        {docs && <span className={chip}>{docs}</span>}
+        {met !== null && (
+          <span className={chip}>
+            Standards {met.length}/{settings?.establishment?.crops.standards.length ?? "?"}
+          </span>
+        )}
+      </>
+    );
+  }
+  if (act.fa_category !== "Household") return null;
   if (act.fa_output === "NR") {
     const topics = parseTopics(sub.nr_topics);
     if (topics === null) return null;

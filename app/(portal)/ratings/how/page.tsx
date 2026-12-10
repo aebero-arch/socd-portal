@@ -6,7 +6,7 @@ import PageHeader from "@/components/page-header";
 import YearSelect from "@/components/year-select";
 import { getRatingSettings } from "@/lib/rating-settings-actions";
 import { FA_CATEGORIES, fmtNum, pickYear } from "@/lib/types";
-import type { TimelinessScale } from "@/lib/types";
+import type { CropsSettings, TimelinessScale } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -220,7 +220,9 @@ function Explained({ year, info }: { year: number; info: NonNullable<Awaited<Ret
         </p>
       </Section>
 
-      <Section n={5} title="Overall Field Awards rating (per province)">
+      {info.settings.establishment?.crops && <CropsExplained crops={info.settings.establishment.crops} />}
+
+      <Section n={6} title="Overall Field Awards rating (per province)">
         <Formula>
           Overall % = Σ (category rating × category weight) ÷ Σ weights of the categories that have a rating
         </Formula>
@@ -242,12 +244,12 @@ function Explained({ year, info }: { year: number; info: NonNullable<Awaited<Ret
         </table>
       </Section>
 
-      <Section n={6} title="Focal persons">
-        <Formula>Focal person % = average of the scores of the PAPs they handle in their province (equal weights)</Formula>
+      <Section n={7} title="Focal persons">
+        <Formula>Focal person % = average of the scores of the PAPs they handle in their province (equal weights, Household and Establishment)</Formula>
         <p>Only main provincial focal persons are rated, not alternates. Regional focal persons will have their own rating.</p>
       </Section>
 
-      <Section n={7} title="Review periods">
+      <Section n={8} title="Review periods">
         <p>
           <strong>Mid-year</strong> covers January to {MONTHS[cutoff - 1]}: monthly rounds up to {MONTHS[cutoff - 1]},
           quarterly rounds whose quarter ends by then, and one-time deliverables due by the end of {MONTHS[cutoff - 1]}.{" "}
@@ -255,5 +257,105 @@ function Explained({ year, info }: { year: number; info: NonNullable<Awaited<Ret
         </p>
       </Section>
     </>
+  );
+}
+
+function signed(d: number) {
+  if (d < 0) return `${-d} day${d === -1 ? "" : "s"} early`;
+  if (d === 0) return "on the due date";
+  return `${d} day${d === 1 ? "" : "s"} late`;
+}
+
+/** Establishment, crops rubric: how one deliverable, a PAP and the category are scored. */
+function CropsExplained({ crops }: { crops: CropsSettings }) {
+  const ts = crops.timeliness;
+  const tMax = Math.max(...ts.bands.map((b) => b.points), ts.later_points);
+  const qn = crops.quantity_points;
+  const qnMax = Math.max(qn.all, qn.half, qn.less);
+  const qlMax = Math.max(...crops.standard_points);
+  const total = tMax + qnMax + qlMax;
+  const lastDays = ts.bands[ts.bands.length - 1]?.max_days ?? 0;
+  return (
+    <Section n={5} title="Establishment: crops rubric (RCSS:C, CrPS:E, PPS:E, CPS:E, MPCSRS:E)">
+      <p>
+        Deliverables tagged Establishment → Crops rubric. Each deliverable is its own round, scored per province and
+        for Davao City separately.
+      </p>
+      <Formula>
+        Deliverable % = (Timeliness + Quantity + Quality) ÷ {fmtNum(total)} × 100
+      </Formula>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <table className="text-sm">
+          <thead>
+            <tr>
+              <th className={th}>Submitted</th>
+              <th className={th}>Timeliness</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ts.bands.map((b, i) => {
+              const prev = i === 0 ? null : ts.bands[i - 1].max_days;
+              const label =
+                i === 0
+                  ? b.max_days < 0
+                    ? `${-b.max_days}+ days early`
+                    : `up to ${signed(b.max_days)}`
+                  : prev !== null && prev + 1 === b.max_days
+                  ? signed(b.max_days)
+                  : `${signed(prev! + 1)} to ${signed(b.max_days)}`;
+              return (
+                <tr key={i}>
+                  <td className={td}>{label}</td>
+                  <td className={`${td} font-mono`}>{fmtNum(b.points)}</td>
+                </tr>
+              );
+            })}
+            <tr>
+              <td className={td}>{signed(lastDays + 1)} or more</td>
+              <td className={`${td} font-mono`}>{fmtNum(ts.later_points)}</td>
+            </tr>
+            <tr>
+              <td className={td}>Not submitted</td>
+              <td className={`${td} font-mono`}>{fmtNum(ts.not_submitted_points)}</td>
+            </tr>
+          </tbody>
+        </table>
+        <table className="text-sm">
+          <thead>
+            <tr>
+              <th className={th}>Documents</th>
+              <th className={th}>Quantity</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td className={td}>All required</td><td className={`${td} font-mono`}>{fmtNum(qn.all)}</td></tr>
+            <tr><td className={td}>50% or more</td><td className={`${td} font-mono`}>{fmtNum(qn.half)}</td></tr>
+            <tr><td className={td}>Less than 50%</td><td className={`${td} font-mono`}>{fmtNum(qn.less)}</td></tr>
+            <tr><td className={td}>Not submitted</td><td className={`${td} font-mono`}>0</td></tr>
+          </tbody>
+        </table>
+        <table className="text-sm">
+          <thead>
+            <tr>
+              <th className={th}>Standards met</th>
+              <th className={th}>Quality</th>
+            </tr>
+          </thead>
+          <tbody>
+            {crops.standard_points.map((p, i) => (
+              <tr key={i}>
+                <td className={td}>{i} of {crops.standards.length}</td>
+                <td className={`${td} font-mono`}>{fmtNum(p)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p>Standards: {crops.standards.join("; ")}. All count as met until RSSO unticks one; documents count as all.</p>
+      <Formula>PAP % = average of its rounds · Davao del Sur % = (Davao del Sur + Davao City) ÷ 2</Formula>
+      <Formula>
+        Establishment % = Σ (PAP % × Establishment weight) ÷ Σ weights of the included PAPs the province runs
+      </Formula>
+    </Section>
   );
 }

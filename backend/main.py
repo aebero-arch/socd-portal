@@ -422,6 +422,11 @@ def init_db():
                 # deliverable's regional due dates. NULL = the regional ones.
                 ("pap_submissions", "due_start",      "ALTER TABLE pap_submissions ADD COLUMN due_start DATE NULL"),
                 ("pap_submissions", "due_end",        "ALTER TABLE pap_submissions ADD COLUMN due_end DATE NULL"),
+                # Establishment crops rubric inputs (RSSO): documents submitted ("all" | "half" |
+                # "less"; NULL = all, the default once submitted) and standards met (JSON list of
+                # positions; NULL = all met by default).
+                ("pap_submissions", "est_quantity",   "ALTER TABLE pap_submissions ADD COLUMN est_quantity VARCHAR(8) NULL"),
+                ("pap_submissions", "est_standards",  "ALTER TABLE pap_submissions ADD COLUMN est_standards VARCHAR(64) NULL"),
             ]
             for table, column, ddl in migrations:
                 exists = db.execute(text("""
@@ -977,6 +982,10 @@ class SubmissionUpsert(BaseModel):
     # This province's own due dates (RSSO). Sent together; "" for both goes back to the regional dates.
     due_start: Optional[str] = Field(default=None, max_length=10)
     due_end: Optional[str] = Field(default=None, max_length=10)
+    # Establishment crops rubric (RSSO): documents submitted, and positions of standards met.
+    # null = the default (all documents; all standards met).
+    est_quantity: Optional[Literal["all", "half", "less"]] = None
+    est_standards: Optional[List[int]] = Field(default=None, max_length=10)
 
 class FocalAssignment(BaseModel):
     focal_id: Optional[str] = None
@@ -1166,6 +1175,32 @@ DEFAULT_RATING_SETTINGS = {
         },
         "missing_output": "strict",   # "strict": a missing NR or DF scores 0 | "reweight"
     },
+    # Field Awards Establishment, one scoring family at a time.
+    "establishment": {
+        # Crops rubric (RCSS:C, CrPS:E, PPS:E, CPS:E, MPCSRS:E): Timeliness 30 + Quantity 25 +
+        # Quality 45 points. Timeliness bands use signed calendar days from the due date
+        # (negative = early); the first band whose max_days the submission is within applies.
+        "crops": {
+            "timeliness": {
+                "bands": [
+                    {"max_days": -2, "points": 30},   # 2 or more days early
+                    {"max_days": -1, "points": 25},   # 1 day early
+                    {"max_days": 0, "points": 20},    # on the due date
+                    {"max_days": 2, "points": 15},    # 1-2 days late
+                ],
+                "later_points": 10,                   # 3 or more days late
+                "not_submitted_points": 0,
+            },
+            "quantity_points": {"all": 25, "half": 15, "less": 5},
+            "standards": [
+                "Correct computation",
+                "Consistent units of measure",
+                "Consistent reasons for data behaviour",
+            ],
+            # Points by number of standards met: index 0 = none ... last = all.
+            "standard_points": [0, 15, 30, 45],
+        },
+    },
     # Who may edit each input, besides SuperAdmin (who always may).
     "permissions": {
         # head: the head of a PSO office, for their own province, even where PSO is off.
@@ -1174,6 +1209,8 @@ DEFAULT_RATING_SETTINGS = {
         "error_rate": {"pso": True, "head": True, "rsso": True},
         "extension": {"pso": False, "head": False, "rsso": True},
         "workload": {"pso": True, "head": True, "rsso": True},
+        "est_quantity": {"pso": False, "head": False, "rsso": True},
+        "est_standards": {"pso": False, "head": False, "rsso": True},
     },
 }
 PERMISSION_LABELS = {
@@ -1182,6 +1219,8 @@ PERMISSION_LABELS = {
     "error_rate": "data file error rates",
     "extension": "approved extension dates",
     "workload": "workload and samples responded",
+    "est_quantity": "documents submitted (Establishment)",
+    "est_standards": "standards met (Establishment)",
 }
 
 class TimelinessBand(BaseModel):
@@ -1238,6 +1277,29 @@ class HouseholdSettings(BaseModel):
     province_class: Dict[str, str]
     missing_output: Literal["strict", "reweight"]
 
+class SignedDaysBand(BaseModel):
+    max_days: int = Field(ge=-60, le=365)    # days from the due date; negative = early
+    points: float = Field(ge=0, le=100)
+
+class CropsTimeliness(BaseModel):
+    bands: List[SignedDaysBand] = Field(min_length=1, max_length=10)
+    later_points: float = Field(ge=0, le=100)
+    not_submitted_points: float = Field(ge=0, le=100)
+
+class CropsQuantity(BaseModel):
+    all: float = Field(ge=0, le=100)
+    half: float = Field(ge=0, le=100)
+    less: float = Field(ge=0, le=100)
+
+class CropsSettings(BaseModel):
+    timeliness: CropsTimeliness
+    quantity_points: CropsQuantity
+    standards: List[str] = Field(min_length=1, max_length=5)
+    standard_points: List[float]
+
+class EstablishmentSettings(BaseModel):
+    crops: CropsSettings
+
 class RolePermission(BaseModel):
     pso: bool
     rsso: bool
@@ -1246,6 +1308,7 @@ class RolePermission(BaseModel):
 class RatingSettingsBody(BaseModel):
     general: GeneralSettings
     household: HouseholdSettings
+    establishment: Optional[EstablishmentSettings] = None   # left out by older pages: defaults kept
     permissions: Dict[str, RolePermission]
 
 class YearLockUpdate(BaseModel):
@@ -1261,6 +1324,11 @@ def _merge_settings(stored: dict) -> dict:
                 for key, perm in values.items():
                     if isinstance(perm, dict):
                         merged[section].setdefault(key, {}).update(perm)
+            elif section == "establishment":
+                # Per scoring family, so a family added later keeps its defaults.
+                for family, conf in values.items():
+                    if isinstance(conf, dict) and isinstance(merged[section].get(family), dict):
+                        merged[section][family].update(conf)
             else:
                 merged[section].update(values)
     return merged
@@ -1300,7 +1368,22 @@ def _check_rating_settings(body: RatingSettingsBody) -> dict:
     dates = [hd.date for hd in body.general.holidays]
     if len(dates) != len(set(dates)):
         raise HTTPException(status_code=400, detail="A holiday date is listed twice.")
+    est = body.establishment
+    if est is not None:
+        c = est.crops
+        days = [b.max_days for b in c.timeliness.bands]
+        if days != sorted(set(days)):
+            raise HTTPException(status_code=400, detail="Crops rubric timeliness: list the bands from earliest to latest, each different.")
+        names = [n.strip() for n in c.standards]
+        if any(not n or len(n) > 200 for n in names):
+            raise HTTPException(status_code=400, detail="Each crops rubric standard needs a name of up to 200 characters.")
+        if len(c.standard_points) != len(names) + 1 or any(not (0 <= x <= 100) for x in c.standard_points):
+            raise HTTPException(status_code=400, detail="Give crops rubric points from 0 to 100 for each number of standards met, from none to all.")
     data = json.loads(body.model_dump_json())
+    if est is None:
+        data["establishment"] = copy.deepcopy(DEFAULT_RATING_SETTINGS["establishment"])
+    else:
+        data["establishment"]["crops"]["standards"] = [n.strip() for n in est.crops.standards]
     data["household"]["nr_topics"] = topics
     data["household"]["classes"] = [{**c, "code": c["code"].strip().upper()} for c in data["household"]["classes"]]
     data["household"]["province_class"] = {k: v.strip().upper() for k, v in data["household"]["province_class"].items()}
@@ -1367,6 +1450,18 @@ FA_CATEGORIES = ["Household", "Agri", "Establishment", "Censuses", "CBMS"]
 
 FA_OUTPUTS = {"nr": "NR", "narrative report": "NR", "df": "DF", "data files": "DF", "data file": "DF"}
 FA_OUTPUT_NAMES = {"NR": "Narrative Report", "DF": "Data Files"}
+# Establishment deliverables are tagged with their scoring family (stored in fa_output).
+EST_OUTPUTS = {"crops": "CROPS", "crops rubric": "CROPS"}
+EST_OUTPUT_NAMES = {"CROPS": "Crops rubric"}
+
+def _clean_est_output(value) -> Optional[str]:
+    """ "CROPS" from Crops / Crops rubric (any case); None if blank."""
+    wanted = " ".join((value or "").split()).lower()
+    if not wanted:
+        return None
+    if wanted not in EST_OUTPUTS:
+        raise HTTPException(status_code=400, detail=f'Unknown Establishment scoring family "{value}". Use Crops rubric.')
+    return EST_OUTPUTS[wanted]
 SURVEY_DOMAINS = ["Provincial", "Regional", "National"]
 
 def _clean_fa_output(value) -> Optional[str]:
@@ -1408,7 +1503,12 @@ def _clean_rating_type(rate_ipcr, rate_field_awards, fa_category, fa_output=None
             status_code=400,
             detail="Choose a Field Awards category: " + ", ".join(FA_CATEGORIES) + ".",
         )
-    output = _clean_fa_output(fa_output) if match == "Household" else None
+    if match == "Household":
+        output = _clean_fa_output(fa_output)
+    elif match == "Establishment":
+        output = _clean_est_output(fa_output)
+    else:
+        output = None
     return ipcr, True, match, output, False
 
 PERIOD_ORDER = ["January", "February", "March", "April", "May", "June", "July", "August",
@@ -2408,8 +2508,8 @@ def upsert_submission(
     _refuse_if_locked(db, act.year)
     settings = _rating_settings(db, act.year)["settings"]
     current = db.execute(text(
-        "SELECT actual_start, actual_submission, nr_topics, df_error_pct, df_error_count, extension_date, due_start, due_end "
-        "FROM pap_submissions WHERE pap_monitoring_id = :aid AND office = :office"
+        "SELECT actual_start, actual_submission, nr_topics, df_error_pct, df_error_count, extension_date, due_start, due_end, "
+        "est_quantity, est_standards FROM pap_submissions WHERE pap_monitoring_id = :aid AND office = :office"
     ), {"aid": activity_id, "office": office}).fetchone()
     sent = body.model_fields_set
 
@@ -2461,6 +2561,27 @@ def upsert_submission(
                 if not _may_edit(user, settings, "error_rate"):
                     raise HTTPException(status_code=403, detail="Your account can't change error rates for this year.")
                 score_fields[key] = value
+    crops = bool(act.rate_field_awards) and act.fa_category == "Establishment" and act.fa_output == "CROPS"
+    if "est_quantity" in sent:
+        if body.est_quantity and not crops:
+            raise HTTPException(status_code=400, detail="Documents submitted are only for crops rubric deliverables.")
+        if body.est_quantity != (current.est_quantity if current else None):
+            if not _may_edit(user, settings, "est_quantity"):
+                raise HTTPException(status_code=403, detail="Your account can't change documents submitted for this year.")
+            score_fields["est_quantity"] = body.est_quantity
+    if "est_standards" in sent:
+        if body.est_standards is not None and not crops:
+            raise HTTPException(status_code=400, detail="Standards met are only for crops rubric deliverables.")
+        met = None
+        if body.est_standards is not None:
+            count = len(settings["establishment"]["crops"]["standards"])
+            if any(i < 0 or i >= count for i in body.est_standards):
+                raise HTTPException(status_code=400, detail="Unknown standard. Reload the page and try again.")
+            met = json.dumps(sorted(set(body.est_standards)))
+        if met != (current.est_standards if current else None):
+            if not _may_edit(user, settings, "est_standards"):
+                raise HTTPException(status_code=403, detail="Your account can't change standards met for this year.")
+            score_fields["est_standards"] = met
     if "extension_date" in sent:
         ext = body.extension_date or None
         if ext:
@@ -2522,6 +2643,11 @@ def upsert_submission(
             if k == "nr_topics":
                 if (old or None) != (v or None):
                     changes.append((k, _topics_text(old, settings), _topics_text(v, settings)))
+            elif k == "est_standards":
+                if (old or None) != (v or None):
+                    changes.append((k, _standards_text(old, settings), _standards_text(v, settings)))
+            elif k == "est_quantity":
+                changes.append((k, EST_QUANTITY_TEXT.get(old or "all"), EST_QUANTITY_TEXT.get(v or "all")))
             elif k in ("response_rate", "df_error_pct"):
                 changes.append((k, None if old is None else float(old), None if v is None else float(v)))
             else:
@@ -3042,7 +3168,21 @@ CHANGE_LABELS = {
     "response_rate_fillable": "Needs response rate", "rating_type": "Rated for",
     "due_start": "Province due start date", "due_end": "Province due end date",
     "coverage": "Provinces covered",
+    "est_quantity": "Documents submitted", "est_standards": "Standards met",
 }
+EST_QUANTITY_TEXT = {"all": "All required documents", "half": "50% or more", "less": "Less than 50%"}
+
+def _standards_text(value, settings) -> str:
+    """est_standards as words: null means every standard met (the default)."""
+    names = settings["establishment"]["crops"]["standards"] if settings else []
+    if value is None:
+        return "all met (default)"
+    try:
+        idx = [i for i in json.loads(value) if isinstance(i, int)]
+    except (ValueError, TypeError):
+        return str(value)
+    picked = [names[i] for i in idx if 0 <= i < len(names)]
+    return f"{len(picked)} of {len(names)}" + (f": {'; '.join(picked)}" if picked else "")
 
 def _change_text(value) -> Optional[str]:
     if value is None or value == "":
@@ -3394,7 +3534,7 @@ def _fa_data(db, year: int, pap_ids=None):
     if act_ids:
         rows = db.execute(text("""
             SELECT pap_monitoring_id, office, actual_submission, nr_topics, df_error_pct, df_error_count, extension_date,
-                   due_end
+                   due_end, est_quantity, est_standards
             FROM pap_submissions WHERE pap_monitoring_id IN :ids
         """).bindparams(bindparam("ids", expanding=True)), {"ids": act_ids}).fetchall()
         subs = {(r.pap_monitoring_id, r.office): r for r in rows}
@@ -3478,6 +3618,89 @@ def _score_activity(act, sub, settings, workload_total, today):
             q.update(status="pending", points=None, band="error rate not entered yet")
     return {"timeliness": t, "quality": q}
 
+def _days_text(days: int) -> str:
+    if days < 0:
+        return f"{-days} day{'s' if days != -1 else ''} early"
+    if days == 0:
+        return "on the due date"
+    return f"{days} day{'s' if days != 1 else ''} late"
+
+def _score_crops(act, sub, crops: dict, today):
+    """Crops rubric points for one Establishment deliverable in one province or domain:
+    Timeliness (signed calendar days from the due date) + Quantity + Quality."""
+    deadline = _to_date(sub.due_end) if sub and getattr(sub, "due_end", None) else _to_date(act.deadline)
+    ext = _to_date(sub.extension_date) if sub and sub.extension_date else None
+    due = ext or deadline
+    actual = _to_date(sub.actual_submission) if sub and sub.actual_submission else None
+    ts = crops["timeliness"]
+    t_max = max([b["points"] for b in ts["bands"]] + [ts["later_points"]])
+    qn = crops["quantity_points"]
+    qn_max = max(qn.values())
+    sp = crops["standard_points"]
+    ql_max = max(sp)
+    names = crops["standards"]
+
+    t = {"due": _iso(deadline), "extension": _iso(ext), "actual": _iso(actual), "day_count": "calendar", "max": t_max}
+    if actual and due:
+        days = (actual - due).days
+        pts = next((float(b["points"]) for b in ts["bands"] if days <= b["max_days"]), float(ts["later_points"]))
+        t.update(status="rated", points=pts, days=days, days_late=max(days, 0), band=_days_text(days))
+    elif actual:
+        t.update(status="pending", points=None, band="no due date set")
+    elif due and today > due:
+        t.update(status="not_submitted", points=float(ts["not_submitted_points"]), band="not submitted")
+    else:
+        t.update(status="pending", points=None, band="not due yet")
+
+    quantity = {"max": qn_max}
+    standards = {"max": ql_max, "names": names, "total": len(names)}
+    if t["status"] == "rated":
+        choice = (sub.est_quantity if sub else None) or "all"
+        quantity.update(status="rated", choice=choice, default=not (sub and sub.est_quantity),
+                        points=float(qn.get(choice, 0)), band=EST_QUANTITY_TEXT.get(choice, choice))
+        met = None
+        if sub and sub.est_standards is not None:
+            try:
+                met = [i for i in json.loads(sub.est_standards) if isinstance(i, int) and 0 <= i < len(names)]
+            except (ValueError, TypeError):
+                met = None
+        default = met is None
+        if default:
+            met = list(range(len(names)))
+        n = len(met)
+        standards.update(status="rated", met=met, default=default, points=float(sp[n] if n < len(sp) else sp[-1]),
+                         band=f"{n} of {len(names)} standards met" + (" (all, by default)" if default else ""))
+    elif t["status"] == "not_submitted":
+        quantity.update(status="not_submitted", points=0.0, band="not submitted")
+        standards.update(status="not_submitted", points=0.0, band="not submitted")
+    else:
+        quantity.update(status="pending", points=None, band=t["band"])
+        standards.update(status="pending", points=None, band=t["band"])
+
+    q_pts = None if quantity["points"] is None or standards["points"] is None else quantity["points"] + standards["points"]
+    q = {"kind": "crops", "status": t["status"] if t["status"] != "rated" else "rated", "points": q_pts,
+         "max": qn_max + ql_max, "band": f"{quantity['band']}; {standards['band']}" if t["status"] == "rated" else t["band"],
+         "quantity": quantity, "standards": standards}
+    full = t_max + qn_max + ql_max
+    total = None if t["points"] is None or q_pts is None else t["points"] + q_pts
+    score = None if total is None or not full else total / full * 100
+    return {"family": "crops", "timeliness": t, "quality": q, "total": total, "max_total": full, "score": score}
+
+def _in_review(period: str, due, g: dict, year: int, period_filter) -> bool:
+    """Whether a period counts in the review (mid-year: months up to the cut-off month,
+    quarters ending by then, one-time deliverables due by the end of that month)."""
+    if period_filter != "midyear":
+        return True
+    end_month = int(g.get("midyear_end_month", 6))
+    if period == "one-time":
+        cutoff = date(year, end_month + 1, 1) - timedelta(days=1)
+        return bool(due and due <= cutoff)
+    if period in QUARTER_END_MONTH:
+        return QUARTER_END_MONTH[period] <= end_month
+    if period in PERIOD_ORDER[:12]:
+        return PERIOD_ORDER.index(period) + 1 <= end_month
+    return True
+
 def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
     """The whole Household calculation for a year (optionally some PAPs, some provinces,
     and only mid-year periods). Returns activities, rounds, PAP scores and province ratings."""
@@ -3488,10 +3711,23 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
     acts, subs, paps, wl = _fa_data(db, year, pap_ids)
     offices = offices or list(PSO_OFFICES)
 
+    # Establishment scores are also needed for the domains under the provinces asked for
+    # (Davao City counts toward Davao del Sur).
+    est_offices = list(dict.fromkeys(list(offices) + [d for d, p in DOMAIN_PARENT.items() if p in offices]))
+    crops_conf = settings["establishment"]["crops"]
+
     activities = {}
     rounds = {}   # (pap_id, period) -> {"NR": act, "DF": act}
+    est_acts = []  # Establishment deliverables with a scoring family
     for a in acts:
         if not a.rate_field_awards or a.monitoring_only:
+            continue
+        if a.fa_category == "Establishment" and a.fa_output == "CROPS":
+            activities[a.id] = {o: _score_crops(a, subs.get((a.id, o)), crops_conf, today) for o in est_offices}
+            est_acts.append(a)
+            continue
+        if a.fa_category == "Establishment":
+            activities[a.id] = {o: {"status": "untagged", "category": "Establishment"} for o in offices}
             continue
         if a.fa_category != "Household":
             activities[a.id] = {o: {"status": "no_rules", "category": a.fa_category} for o in offices}
@@ -3556,8 +3792,47 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
             if score is not None:
                 pap_scores[o].setdefault(pap_id, []).append(score)
 
+    # Establishment: each deliverable is its own round. A PAP's score in a province or
+    # domain is the average of its scored rounds; Davao del Sur's is the simple average of
+    # its own and Davao City's. The category rating is weighted by the Establishment PAP
+    # weights (included PAPs only), over the PAPs the province runs.
+    est_rounds = {o: [] for o in est_offices}
+    for a in est_acts:
+        period = _period_of(a.activity_type, a.quarter, a.month)
+        due_any = _to_date(a.deadline)
+        if not _in_review(period, due_any, g, year, period_filter):
+            continue
+        covered = _pap_coverage(paps[a.pap_id].offices if a.pap_id in paps else None)
+        for o in est_offices:
+            if o not in covered:
+                continue
+            r = activities[a.id][o]
+            score = r["score"]
+            unfinished = False
+            if score is None and g.get("unfinished_rounds") == "zero":
+                score, unfinished = 0.0, True
+            est_rounds[o].append({"pap_id": a.pap_id, "activity_id": a.id, "period": period, "family": "crops",
+                                  "score": score, "unfinished": unfinished,
+                                  "status": "rated" if r["score"] is not None else ("unfinished" if unfinished else "pending")})
+
+    def _est_pap(o, pap_id):
+        rs = [r for r in est_rounds.get(o, []) if r["pap_id"] == pap_id]
+        scores = [r["score"] for r in rs if r["score"] is not None]
+        return (sum(scores) / len(scores) if scores else None), len(scores), len(rs)
+
     multipliers = {c["code"]: c["multiplier"] for c in h["classes"]}
     provinces = {}
+    for o in est_offices:
+        if o in offices:
+            continue
+        # A domain asked for on its own (e.g. the Davao City tab): its own PAP scores only.
+        dl = []
+        for pap_id, pap in paps.items():
+            score, n_rated, n_total = _est_pap(o, pap_id)
+            if n_total:
+                dl.append({"pap_id": pap_id, "pap_name": pap.name, "score": score,
+                           "rounds_rated": n_rated, "rounds_total": n_total})
+        provinces.setdefault("_domains", {})[o] = dl
     for o in offices:
         pap_list, num, den = [], 0.0, 0.0
         for pap_id, pap in paps.items():
@@ -3579,17 +3854,50 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
         capped = False
         if rating is not None and g.get("cap_100", True) and rating > 100:
             rating, capped = 100.0, True
-        # Overall Field Awards rating: category ratings weighted by category weights.
-        # Only Household has rules so far; categories without a rating are left out.
-        categories = {"Household": rating}
+        # Establishment for this province (with its domains averaged in).
+        est_list, enum_, eden = [], 0.0, 0.0
+        domains = [o] + [d for d, p in DOMAIN_PARENT.items() if p == o]
+        for pap_id, pap in paps.items():
+            parts = {}
+            for d in domains:
+                score, n_rated, n_total = _est_pap(d, pap_id)
+                if n_total:
+                    parts[d] = {"score": score, "rounds_rated": n_rated, "rounds_total": n_total}
+            if not parts:
+                continue
+            scored = [x["score"] for x in parts.values() if x["score"] is not None]
+            score = sum(scored) / len(scored) if scored else None
+            included = bool(pap.est_included)
+            weight = float(pap.est_weight) if included and pap.est_weight is not None else None
+            est_list.append({
+                "pap_id": pap_id, "pap_name": pap.name, "weight": weight, "included": included, "score": score,
+                "rounds_rated": sum(x["rounds_rated"] for x in parts.values()),
+                "rounds_total": sum(x["rounds_total"] for x in parts.values()),
+                "domains": parts if len(parts) > 1 or o not in parts else None,
+            })
+            if score is not None and weight:
+                enum_ += score * weight
+                eden += weight
+        est_rating = enum_ / eden if eden else None
+        est_capped = False
+        if est_rating is not None and g.get("cap_100", True) and est_rating > 100:
+            est_rating, est_capped = 100.0, True
+
+        # Overall Field Awards rating: category ratings weighted by category weights;
+        # categories without a rating are left out.
+        categories = {"Household": rating, "Establishment": est_rating}
         cw = g.get("category_weights") or {"Household": 100}
         onum = sum(categories[c] * cw.get(c, 0) for c in categories if categories[c] is not None)
         oden = sum(cw.get(c, 0) for c in categories if categories[c] is not None)
         provinces[o] = {"paps": sorted(pap_list, key=lambda x: x["pap_name"].lower()), "base": base,
                         "pcw": pcw if g.get("apply_pcw") else None, "class": cls, "rating": rating,
                         "capped": capped, "weights_counted": den,
-                        "categories": categories, "overall": onum / oden if oden else None}
-    return {"settings": settings, "activities": activities, "rounds": round_out, "provinces": provinces}
+                        "categories": categories, "overall": onum / oden if oden else None,
+                        "establishment": {"paps": sorted(est_list, key=lambda x: x["pap_name"].lower()),
+                                          "rating": est_rating, "capped": est_capped, "weights_counted": eden}}
+    domains_out = provinces.pop("_domains", {})
+    return {"settings": settings, "activities": activities, "rounds": round_out, "provinces": provinces,
+            "est_rounds": est_rounds, "domains": domains_out}
 
 @app.get("/api/paps/{pap_id}/fa-scores")
 def get_pap_fa_scores(pap_id: str, user=Depends(verify_session), db: Session = Depends(get_db)):
@@ -3608,15 +3916,28 @@ def get_pap_fa_scores(pap_id: str, user=Depends(verify_session), db: Session = D
         raise HTTPException(status_code=403, detail="Not allowed.")
     if not offices:
         return {"pap_id": pap_id, "activities": {}, "rounds": {}, "paps": {}}
-    result = _fa_compute(db, pap.year, pap_ids=[pap_id], offices=offices)
+    provinces_asked = [o for o in offices if o in PSO_OFFICES]
+    result = _fa_compute(db, pap.year, pap_ids=[pap_id], offices=provinces_asked or None)
+    def _hh(o):
+        prov = result["provinces"].get(o)
+        return next((p for p in prov["paps"] if p["pap_id"] == pap_id), None) if prov else None
+    def _est(o):
+        prov = result["provinces"].get(o)
+        if prov:
+            return next((p for p in prov["establishment"]["paps"] if p["pap_id"] == pap_id), None)
+        dl = result.get("domains", {}).get(o) or []
+        return next((p for p in dl if p["pap_id"] == pap_id), None)
     return {
         "pap_id": pap_id,
-        "activities": result["activities"],
-        "rounds": result["rounds"],
-        "paps": {o: next((p for p in result["provinces"][o]["paps"] if p["pap_id"] == pap_id), None) for o in offices},
+        "activities": {aid: {o: v for o, v in per.items() if o in offices} for aid, per in result["activities"].items()},
+        "rounds": {o: result["rounds"].get(o, []) for o in offices},
+        "est_rounds": {o: result["est_rounds"].get(o, []) for o in offices},
+        "paps": {o: _hh(o) for o in offices},
+        "est_paps": {o: _est(o) for o in offices},
         "settings": {"decimals": result["settings"]["general"]["decimals"],
                      "weights": result["settings"]["household"]["weights"],
-                     "missing_output": result["settings"]["household"]["missing_output"]},
+                     "missing_output": result["settings"]["household"]["missing_output"],
+                     "unfinished_rounds": result["settings"]["general"].get("unfinished_rounds", "leave_out")},
     }
 
 @app.get("/api/fa-ratings/{year}")
@@ -3645,9 +3966,11 @@ def get_fa_ratings(year: int, period: str = "year", user=Depends(verify_session)
     for r in focal_rows:
         if r.office not in offices:
             continue
-        pap = next((x for x in result["provinces"][r.office]["paps"] if x["pap_id"] == r.pap_id), None)
+        prov = result["provinces"][r.office]
+        pap = next((x for x in prov["paps"] if x["pap_id"] == r.pap_id), None) or next(
+            (x for x in prov["establishment"]["paps"] if x["pap_id"] == r.pap_id), None)
         if pap is None:
-            continue   # the PAP has no Household rounds (or none in this review period)
+            continue   # the PAP has no rated rounds (or none in this review period)
         entry = focal.setdefault((r.focal_id, r.office), {
             "focal_id": r.focal_id, "focal_name": r.focal_name, "office": r.office, "paps": [],
         })
@@ -3660,6 +3983,7 @@ def get_fa_ratings(year: int, period: str = "year", user=Depends(verify_session)
         focal_list.append(e)
     focal_list.sort(key=lambda e: (e["office"], (e["focal_name"] or "").lower()))
     return {"year": year, "period": period, "provinces": result["provinces"], "rounds": result["rounds"],
+            "est_rounds": {o: result["est_rounds"].get(o, []) for o in offices},
             "focal_persons": focal_list,
             "settings": {"decimals": result["settings"]["general"]["decimals"],
                          "apply_pcw": result["settings"]["general"].get("apply_pcw", False),

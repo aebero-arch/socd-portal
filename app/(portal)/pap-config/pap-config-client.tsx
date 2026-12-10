@@ -10,7 +10,7 @@ import {
   ChevronsDownUp, ChevronsUpDown,
 } from "lucide-react";
 import type { Pap, PortalRole, ActivityType, PapActivity, FocalAssignment, StaffOption, RatingType } from "@/lib/types";
-import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, matchFaOutput, ratingTypeProblem, fmtDateRange, REGIONAL_FOCAL, papCoverage } from "@/lib/types";
+import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, matchFaOutput, matchEstOutput, ratingTypeProblem, fmtDateRange, REGIONAL_FOCAL, papCoverage } from "@/lib/types";
 import CoveragePicker from "@/components/coverage-picker";
 import ConfirmDeleteDialog from "@/components/confirm-delete";
 import type { SurveyDomain } from "@/lib/types";
@@ -1328,7 +1328,8 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
   const monitoringOnly = isYes(rawMonitoring);
   const rateFieldAwards = isYes(rawFa) || (!rawFa && !!rawCategory);
   const category = rateFieldAwards ? matchFaCategory(rawCategory) : null;
-  const faOutput = category === "Household" ? matchFaOutput(rawOutputTag) : null;
+  const faOutput =
+    category === "Household" ? matchFaOutput(rawOutputTag) : category === "Establishment" ? matchEstOutput(rawOutputTag) : null;
 
   const errs: string[] = [];
   if (papKeys) {
