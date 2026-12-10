@@ -2032,8 +2032,8 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                           • {pap.activities.length} total deliverable{pap.activities.length !== 1 ? "s" : ""}
                         </span>
                         {(() => {
-                          // Provinces the PAP covers (a domain such as Davao City shares its province's focal persons).
-                          const provinces = papCoverage(pap).filter((o) => (PSO_OFFICES as readonly string[]).includes(o));
+                          // Provinces and domains (Davao City) the PAP covers: each has its own focal person.
+                          const provinces = papCoverage(pap);
                           const assigned = focal.filter(
                             (f) => f.pap_id === pap.id && f.focal_id && provinces.includes(f.office)
                           ).length;
@@ -2497,6 +2497,7 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
           papName={dialog.pap.name}
           assignments={focal.filter((f) => f.pap_id === dialog.pap.id)}
           staff={staff}
+          offices={[REGIONAL_FOCAL, ...papCoverage(dialog.pap)]}
           onClose={close}
           onSaved={(updated) => {
             const papId = dialog.pap.id;

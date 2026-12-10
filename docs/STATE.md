@@ -116,6 +116,9 @@ hidden (default, no row) ──RSSO switch──► released ──RSSO switch�
 ### Provinces covered, Davao City, province due dates (Establishment step E1)
 `backend/main.py` → `paps.offices` (JSON list; NULL = the five provinces), `DOMAIN_OFFICES`, `DOMAIN_PARENT` (Davao City → Davao del Sur), `_pap_coverage`, `_clean_coverage`, `_province_of`, `_user_offices`. PAP create/update take `offices` (change logged as "Provinces covered"). Submissions and workload refuse offices the PAP doesn't cover; PSO accounts write their province and its domains. `pap_submissions.due_start` / `due_end`: a province's own due dates (RSSO only), used by the engine (`_score_activity`), notifications, stats and the extension check. `_fa_compute` skips provinces a PAP doesn't cover (left out, not 0). Frontend: `papCoverage`, `provinceOf`, `dueFor` in `lib/types.ts`; `components/coverage-picker.tsx`; tabs in `monitoring/[papId]/pap-detail-client.tsx` (Davao City shares Davao del Sur's focal persons).
 
+### Davao City as its own domain
+Davao City (a domain under Davao del Sur) has its own tab, due dates, submissions and focal persons (`pap_focal_persons.office = "Davao City"`, chosen from Davao del Sur staff, set by RSSO or Davao del Sur accounts). `_fa_compute` scores Household and Establishment for the domains of the provinces asked for; a Davao del Sur PAP score (both categories) is the simple average of its own and Davao City's (`domains` on the PAP entry). `result["domains"][office] = {paps, establishment}` feeds the Davao City tab and Davao City focal persons, who are rated on Davao City's scores.
+
 ### Establishment PAPs and weights
 `paps.est_included`, `paps.est_weight`; GET/PUT `/api/rating-est-weights/{year}` (PUT: included weights total 100). `EST_PO_WEIGHTS` suggests the 2026 PO weights by PAP name. UI `pap-config/rating-settings/est-weights-section.tsx` under the Establishment tab. Not yet used by the engine (scoring families come in E2+).
 

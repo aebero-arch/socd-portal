@@ -598,6 +598,8 @@ export type FaPapScore = {
   score: number | null;
   rounds_rated: number;
   rounds_total: number;
+  /** Davao del Sur: its own and Davao City's scores, averaged into `score`. */
+  domains?: Record<string, { score: number | null; rounds_rated: number; rounds_total: number }> | null;
 };
 
 export type PapFaScores = {

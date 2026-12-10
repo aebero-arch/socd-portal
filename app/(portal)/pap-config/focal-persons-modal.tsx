@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { AlertCircle } from "lucide-react";
 import { Dialog, DialogActions } from "@/components/dialog";
-import { PSO_OFFICES, REGIONAL_FOCAL, REGIONAL_STAFF_OFFICES } from "@/lib/types";
+import { DOMAIN_PARENT, PSO_OFFICES, REGIONAL_FOCAL, REGIONAL_STAFF_OFFICES, provinceOf } from "@/lib/types";
 import type { FocalAssignment, StaffOption } from "@/lib/types";
 import { saveFocalAssignment } from "./actions";
 
@@ -118,8 +118,9 @@ export default function FocalPersonsModal({
         </div>
         {offices.map((office) => {
           const regional = office === REGIONAL_FOCAL;
+          // A domain's (Davao City) focal persons are its province's staff.
           const options = staff.filter((s) =>
-            regional ? REGIONAL_STAFF_OFFICES.includes(s.office) : s.office === office
+            regional ? REGIONAL_STAFF_OFFICES.includes(s.office) : s.office === provinceOf(office)
           );
           const row = rows[office];
           return (
@@ -127,6 +128,9 @@ export default function FocalPersonsModal({
               <div className="grid grid-cols-1 sm:grid-cols-[1.1fr_1fr_1fr] gap-2 sm:gap-3 sm:items-center">
                 <div className="text-sm font-medium text-ink">
                   {regional ? "Regional (RSSO)" : office}
+                  {DOMAIN_PARENT[office] && (
+                    <span className="block text-[11px] font-normal text-ink-400">{DOMAIN_PARENT[office]} staff</span>
+                  )}
                   {options.length === 0 && (
                     <span className="block text-[11px] font-normal text-amber-700">
                       No staff listed for this {regional ? "office" : "province"} yet

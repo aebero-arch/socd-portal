@@ -162,8 +162,8 @@ function Report({ data }: { data: FaRatingsReport }) {
           <h2 className="font-display font-semibold text-base text-ink">Focal persons</h2>
           <p className="mt-0.5 text-xs text-ink-400">
             Each provincial focal person&apos;s rating is the plain average of the PAP scores they handle in their
-            province (Household and Establishment); every PAP counts equally. Alternates aren&apos;t rated. Regional
-            focal persons will have their own rating.
+            province (Household and Establishment); every PAP counts equally. Davao City focal persons are rated on
+            Davao City&apos;s scores. Alternates aren&apos;t rated. Regional focal persons will have their own rating.
           </p>
         </div>
         {data.focal_persons.length === 0 ? (
@@ -253,6 +253,14 @@ function ProvinceCard({ office, p, decimals: d, applyPcw }: { office: string; p:
                     <Link href={`/monitoring/${x.pap_id}`} className="text-ink hover:text-accent">
                       {x.pap_name}
                     </Link>
+                    {x.domains && (
+                      <span className="block text-[11px] text-ink-400">
+                        {Object.entries(x.domains)
+                          .map(([o, v]) => `${o} ${v.score == null ? "—" : `${fmtNum(v.score, d)}%`}`)
+                          .join(" · ")}{" "}
+                        (averaged)
+                      </span>
+                    )}
                   </td>
                   <td className="py-2 px-3 text-right font-mono text-xs">{x.weight == null ? "—" : fmtNum(x.weight)}</td>
                   <td className="py-2 px-3 text-right">{pct(x.score, d)}</td>
@@ -271,7 +279,7 @@ function ProvinceCard({ office, p, decimals: d, applyPcw }: { office: string; p:
         </div>
       )}
       <p className="text-[11px] text-ink-400">
-        PAP score = average of its rated rounds. Household = Σ score × weight ÷ Σ weight
+        PAP score = average of its rated rounds (Davao del Sur and Davao City averaged). Household = Σ score × weight ÷ Σ weight
         {weightTotal ? ` (weights counted: ${fmtNum(weightTotal)})` : ""}; PAPs without a score or weight are left out.
       </p>
       {est && est.paps.length > 0 && <EstablishmentTable office={office} paps={est.paps} weightsCounted={est.weights_counted} decimals={d} />}

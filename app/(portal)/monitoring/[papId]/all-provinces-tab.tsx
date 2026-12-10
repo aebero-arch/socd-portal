@@ -2,7 +2,7 @@
 
 import { Fragment } from "react";
 import { DELIVERABLE_LABEL, deliverableState, todayInManila, type DeliverableState } from "@/lib/deliverable";
-import { PSO_OFFICES, dueFor, provinceOf } from "@/lib/types";
+import { PSO_OFFICES, dueFor } from "@/lib/types";
 import type { FocalAssignment, PapActivity, PapSubmission } from "@/lib/types";
 import { CheckCircle2, Clock, MinusCircle, CalendarDays } from "lucide-react";
 
@@ -248,8 +248,8 @@ export default function AllProvincesTab({ activities, submissions, focal, office
               Deadline
             </th>
             {offices.map((office) => {
-              // A domain (Davao City) shares its province's focal persons.
-              const a = focal.find((f) => f.office === provinceOf(office));
+              // Each province and domain (Davao City) has its own focal persons.
+              const a = focal.find((f) => f.office === office);
               return (
                 <th
                   key={office}

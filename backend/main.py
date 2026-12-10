@@ -2806,13 +2806,16 @@ def get_pap_focal_persons(pap_id: str, user=Depends(verify_session), db: Session
     (office "Regional"). Those with no assignment have nulls."""
     rows = db.execute(text(FOCAL_SELECT + " WHERE fp.pap_id = :pap_id"), {"pap_id": pap_id}).fetchall()
     by_office = {r.office: dict(r._mapping) for r in rows}
+    pap = db.execute(text("SELECT offices FROM paps WHERE id = :id"), {"id": pap_id}).fetchone()
+    # Domains (Davao City) have their own pair when the PAP covers them.
+    domains = [o for o in _pap_coverage(pap.offices if pap else None) if o in DOMAIN_PARENT]
     return [
         by_office.get(office, {
             "pap_id": pap_id, "office": office,
             "focal_id": None, "alternate_id": None,
             "focal_name": None, "alternate_name": None,
         })
-        for office in [*PSO_OFFICES, REGIONAL_FOCAL]
+        for office in [*PSO_OFFICES, *domains, REGIONAL_FOCAL]
     ]
 
 @app.put("/api/paps/{pap_id}/focal-persons/{office}")
@@ -2827,18 +2830,23 @@ def set_pap_focal_persons(
     regional pair (office "Regional").
     SuperAdmin/RSSO: any province and the regional pair. PSO: their own province only."""
     regional = office == REGIONAL_FOCAL
-    if office not in PSO_OFFICES and not regional:
+    if office not in DOMAIN_OFFICES and not regional:
         raise HTTPException(status_code=400, detail=f"Unknown province: {office}")
+    # A domain (Davao City) belongs to its province: its focal persons are that province's staff.
+    province = _province_of(office)
     if regional and user.portal_role not in ("SuperAdmin", "RSSO"):
         raise HTTPException(status_code=403, detail="Only RSSO or SuperAdmin can set the regional focal persons.")
     if user.portal_role == "PSO":
         # Any PSO account may set its own province's focal persons; changes go in the history.
-        if user.office != office:
+        if user.office != province:
             raise HTTPException(status_code=403, detail="PSO accounts can only set focal persons for their own province.")
     elif user.portal_role not in ("SuperAdmin", "RSSO"):
         raise HTTPException(status_code=403, detail="Permission denied.")
-    if not db.execute(text("SELECT id FROM paps WHERE id = :id"), {"id": pap_id}).fetchone():
+    pap_row = db.execute(text("SELECT id, offices FROM paps WHERE id = :id"), {"id": pap_id}).fetchone()
+    if not pap_row:
         raise HTTPException(status_code=404, detail="PAP not found")
+    if office in DOMAIN_PARENT and office not in _pap_coverage(pap_row.offices):
+        raise HTTPException(status_code=400, detail=f"This PAP doesn't cover {office}. Tick it under Provinces covered first.")
 
     focal_id = body.focal_id or None
     alternate_id = body.alternate_id or None
@@ -2853,8 +2861,8 @@ def set_pap_focal_persons(
                 raise HTTPException(status_code=400, detail=f"{label} was not found in the directory.")
             if regional and staff.office not in RSSO_STAFF_OFFICES:
                 raise HTTPException(status_code=400, detail=f"{label} must be regional office staff (ORD, CRASD or SOCD).")
-            if not regional and staff.office != office:
-                raise HTTPException(status_code=400, detail=f"{label} must be a staff member of {office}.")
+            if not regional and staff.office != province:
+                raise HTTPException(status_code=400, detail=f"{label} must be a staff member of {province}.")
 
     try:
         before = db.execute(text(FOCAL_SELECT + " WHERE fp.pap_id = :pap_id AND fp.office = :office"),
@@ -3727,19 +3735,19 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
             est_acts.append(a)
             continue
         if a.fa_category == "Establishment":
-            activities[a.id] = {o: {"status": "untagged", "category": "Establishment"} for o in offices}
+            activities[a.id] = {o: {"status": "untagged", "category": "Establishment"} for o in est_offices}
             continue
         if a.fa_category != "Household":
-            activities[a.id] = {o: {"status": "no_rules", "category": a.fa_category} for o in offices}
+            activities[a.id] = {o: {"status": "no_rules", "category": a.fa_category} for o in est_offices}
             continue
         if not a.fa_output:
-            activities[a.id] = {o: {"status": "untagged"} for o in offices}
+            activities[a.id] = {o: {"status": "untagged"} for o in est_offices}
             continue
         period = _period_of(a.activity_type, a.quarter, a.month)
         rounds.setdefault((a.pap_id, period), {})[a.fa_output] = a
         pap = paps.get(a.pap_id)
         per_office = {}
-        for o in offices:
+        for o in est_offices:
             total = None
             if pap and pap.workload_enabled:
                 total = wl.get((a.pap_id, o, "all" if pap.workload_uniform else period))
@@ -3747,8 +3755,9 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
         activities[a.id] = per_office
 
     weight_keys = (("NR", "timeliness", "tnr"), ("NR", "quality", "qlnr"), ("DF", "timeliness", "tdf"), ("DF", "quality", "qldf"))
-    round_out = {o: [] for o in offices}
-    pap_scores = {o: {} for o in offices}
+    # Household is scored for every province asked for and its domains (Davao City).
+    round_out = {o: [] for o in est_offices}
+    pap_scores = {o: {} for o in est_offices}
     order = {p: i for i, p in enumerate(PERIOD_ORDER)}
     for (pap_id, period), outs in sorted(rounds.items(), key=lambda kv: (kv[0][0], order.get(kv[0][1], 99))):
         if period_filter == "midyear":
@@ -3765,7 +3774,7 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
                 continue
         pap_row = paps.get(pap_id)
         covered = _pap_coverage(pap_row.offices if pap_row else None)
-        for o in offices:
+        for o in est_offices:
             if o not in covered:
                 continue   # the PAP doesn't run in this province: left out, not counted as 0
             parts, pending = [], False
@@ -3820,30 +3829,48 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
         scores = [r["score"] for r in rs if r["score"] is not None]
         return (sum(scores) / len(scores) if scores else None), len(scores), len(rs)
 
+    def _hh_pap(o, pap_id):
+        n_total = sum(1 for r in round_out.get(o, []) if r["pap_id"] == pap_id)
+        scores = pap_scores.get(o, {}).get(pap_id, [])
+        return (sum(scores) / len(scores) if scores else None), len(scores), n_total
+
     multipliers = {c["code"]: c["multiplier"] for c in h["classes"]}
     provinces = {}
     for o in est_offices:
         if o in offices:
             continue
-        # A domain asked for on its own (e.g. the Davao City tab): its own PAP scores only.
-        dl = []
+        # A domain (Davao City) on its own: its own PAP scores, for its tab and its focal persons.
+        dl, hl = [], []
         for pap_id, pap in paps.items():
             score, n_rated, n_total = _est_pap(o, pap_id)
             if n_total:
                 dl.append({"pap_id": pap_id, "pap_name": pap.name, "score": score,
                            "rounds_rated": n_rated, "rounds_total": n_total})
-        provinces.setdefault("_domains", {})[o] = dl
+            score, n_rated, n_total = _hh_pap(o, pap_id)
+            if n_total:
+                hl.append({"pap_id": pap_id, "pap_name": pap.name,
+                           "weight": float(pap.fa_weight) if pap.fa_weight is not None else None,
+                           "score": score, "rounds_rated": n_rated, "rounds_total": n_total})
+        provinces.setdefault("_domains", {})[o] = {"paps": hl, "establishment": dl}
     for o in offices:
         pap_list, num, den = [], 0.0, 0.0
+        hh_domains = [o] + [d for d, p in DOMAIN_PARENT.items() if p == o]
         for pap_id, pap in paps.items():
-            o_rounds = [r for r in round_out[o] if r["pap_id"] == pap_id]
-            if not o_rounds:
+            # Davao del Sur's PAP score is the simple average of its own and Davao City's.
+            parts = {}
+            for d in hh_domains:
+                d_score, d_rated, d_total = _hh_pap(d, pap_id)
+                if d_total:
+                    parts[d] = {"score": d_score, "rounds_rated": d_rated, "rounds_total": d_total}
+            if not parts:
                 continue
-            scores = pap_scores[o].get(pap_id, [])
-            score = sum(scores) / len(scores) if scores else None
+            scored = [x["score"] for x in parts.values() if x["score"] is not None]
+            score = sum(scored) / len(scored) if scored else None
             weight = float(pap.fa_weight) if pap.fa_weight is not None else None
             pap_list.append({"pap_id": pap_id, "pap_name": pap.name, "weight": weight, "score": score,
-                             "rounds_rated": len(scores), "rounds_total": len(o_rounds)})
+                             "rounds_rated": sum(x["rounds_rated"] for x in parts.values()),
+                             "rounds_total": sum(x["rounds_total"] for x in parts.values()),
+                             "domains": parts if len(parts) > 1 or o not in parts else None})
             if score is not None and weight:
                 num += score * weight
                 den += weight
@@ -3920,12 +3947,11 @@ def get_pap_fa_scores(pap_id: str, user=Depends(verify_session), db: Session = D
     result = _fa_compute(db, pap.year, pap_ids=[pap_id], offices=provinces_asked or None)
     def _hh(o):
         prov = result["provinces"].get(o)
-        return next((p for p in prov["paps"] if p["pap_id"] == pap_id), None) if prov else None
+        dl = prov["paps"] if prov else (result.get("domains", {}).get(o) or {}).get("paps", [])
+        return next((p for p in dl if p["pap_id"] == pap_id), None)
     def _est(o):
         prov = result["provinces"].get(o)
-        if prov:
-            return next((p for p in prov["establishment"]["paps"] if p["pap_id"] == pap_id), None)
-        dl = result.get("domains", {}).get(o) or []
+        dl = prov["establishment"]["paps"] if prov else (result.get("domains", {}).get(o) or {}).get("establishment", [])
         return next((p for p in dl if p["pap_id"] == pap_id), None)
     return {
         "pap_id": pap_id,
@@ -3964,11 +3990,17 @@ def get_fa_ratings(year: int, period: str = "year", user=Depends(verify_session)
                             {"y": year}).fetchall()
     focal = {}
     for r in focal_rows:
-        if r.office not in offices:
+        if r.office not in offices and _province_of(r.office) not in offices:
             continue
-        prov = result["provinces"][r.office]
-        pap = next((x for x in prov["paps"] if x["pap_id"] == r.pap_id), None) or next(
-            (x for x in prov["establishment"]["paps"] if x["pap_id"] == r.pap_id), None)
+        if r.office in result["provinces"]:
+            prov = result["provinces"][r.office]
+            hh_list, est_list = prov["paps"], prov["establishment"]["paps"]
+        else:
+            # A domain's focal persons (Davao City) are rated on that domain's scores.
+            dom = result.get("domains", {}).get(r.office) or {}
+            hh_list, est_list = dom.get("paps", []), dom.get("establishment", [])
+        pap = next((x for x in hh_list if x["pap_id"] == r.pap_id), None) or next(
+            (x for x in est_list if x["pap_id"] == r.pap_id), None)
         if pap is None:
             continue   # the PAP has no rated rounds (or none in this review period)
         entry = focal.setdefault((r.focal_id, r.office), {

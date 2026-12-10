@@ -90,12 +90,13 @@ export default function PapDetailClient({
   const notCovered = isPSO && myTabs.length === 0;
 
   const onProvince = activeTab !== ALL_TAB && activeTab !== "";
-  // A domain (Davao City) shares its province's focal persons.
-  const focalOffice = onProvince ? provinceOf(activeTab) : activeTab;
-  const isDomain = onProvince && focalOffice !== activeTab;
+  // Each tab has its own focal persons. A domain's (Davao City) are chosen from its
+  // province's staff, and that province's accounts can set them.
+  const focalOffice = activeTab;
+  const isDomain = onProvince && provinceOf(activeTab) !== activeTab;
   const current = focal.find((f) => f.office === focalOffice);
-  // Provincial focal persons: RSSO, or any PSO account of that province (changes are in the history).
-  const canSetFocal = !isDomain && (isRSSO || (isPSO && userOffice === activeTab));
+  // RSSO, or any PSO account of that province (changes are in the history).
+  const canSetFocal = onProvince && (isRSSO || (isPSO && userOffice === provinceOf(activeTab)));
 
   return (
     <div className="flex flex-col gap-4">
@@ -158,7 +159,7 @@ export default function PapDetailClient({
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-border bg-surface px-4 py-2.5 text-xs">
           <span className="flex items-center gap-1.5 text-ink-400 font-mono text-[10px] uppercase tracking-wider">
             <UserRound size={12} /> {focalOffice}
-            {isDomain && <span className="normal-case tracking-normal">· also for {activeTab}</span>}
+            {isDomain && <span className="normal-case tracking-normal">· {provinceOf(activeTab)} staff</span>}
           </span>
           <span>
             <span className="text-ink-400">Focal person: </span>
