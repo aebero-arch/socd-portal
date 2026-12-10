@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import * as XLSX from "xlsx";
 import {
   Plus, Trash2, AlertCircle,
   Settings2, ChevronRight, ChevronDown, Loader2, X, ToggleLeft, ToggleRight,
   Calendar, Edit2, CalendarDays, Check,
-  FileSpreadsheet, Upload, Download, UserCheck, Copy,
+  FileSpreadsheet, Upload, Download, UserCheck, Copy, Search, Ellipsis,
+  ChevronsDownUp, ChevronsUpDown,
 } from "lucide-react";
 import type { Pap, PortalRole, ActivityType, PapActivity, FocalAssignment, StaffOption, RatingType } from "@/lib/types";
 import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, matchFaOutput, ratingTypeProblem, fmtDateRange, REGIONAL_FOCAL, papCoverage } from "@/lib/types";
@@ -1131,6 +1132,29 @@ function EditActivityModal({
   );
 }
 
+// ── Service tabs and frequency tabs ─────────────────────────────────────────
+const ALL_SERVICES = "__all";
+const NO_SERVICE = "__none";
+/** Tab order: the services SOCD works with most first. */
+const SERVICE_TABS: { key: string; label: string }[] = [
+  { key: "SOCIAL SECTOR STATISTICS SERVICE", label: "Social Sector" },
+  { key: "ECONOMIC SECTOR STATISTICS SERVICE", label: "Economic Sector" },
+  { key: "NATIONAL CENSUSES SERVICE", label: "Censuses" },
+  { key: "MACROECONOMIC ACCOUNTS SERVICE", label: "Macroeconomic" },
+  { key: "COMMUNITY BASED STATISTICS SERVICE", label: "Community-Based" },
+  { key: NO_SERVICE, label: "No service" },
+];
+function serviceKey(service: string | null | undefined): string {
+  return service && SERVICE_TABS.some((t) => t.key === service) ? service : NO_SERVICE;
+}
+
+type FreqId = "monthly" | "quarterly" | "one-time";
+const FREQS: { id: FreqId; label: string; on: string }[] = [
+  { id: "monthly", label: "Monthly", on: "bg-blue-50 text-blue-800" },
+  { id: "quarterly", label: "Quarterly", on: "bg-purple-50 text-purple-800" },
+  { id: "one-time", label: "One-time", on: "bg-amber-50 text-amber-800" },
+];
+
 // ── Edit PAP Modal (name, service and year) ────────────────────────────────
 function EditPapModal({
   pap,
@@ -1619,32 +1643,95 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
   const [focal, setFocal] = useState<FocalAssignment[]>(initialFocal);
   const [dialog, setDialog] = useState<PapDialog>(null);
   const close = () => setDialog(null);
-  const [expandedPaps, setExpandedPaps] = useState<Record<string, boolean>>(() => {
-    const initial: Record<string, boolean> = {};
-    initialPaps.forEach((p) => { initial[p.id] = true; });
-    return initial;
-  });
+  // PAPs start closed. Which ones are open (and the service tab) is remembered in this
+  // browser per year, so coming back to the page keeps your place.
+  const viewKey = `pap-config-view-${year}`;
+  const [expandedPaps, setExpandedPaps] = useState<Record<string, boolean>>({});
+  const [serviceTab, setServiceTab] = useState<string>(ALL_SERVICES);
+  const [query, setQuery] = useState("");
+  // The frequency shown inside each opened PAP (Monthly / Quarterly / One-time).
+  const [freqTab, setFreqTab] = useState<Record<string, FreqId>>({});
+  const moreRef = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(viewKey) ?? "null");
+      if (saved && typeof saved === "object") {
+        if (saved.open && typeof saved.open === "object") setExpandedPaps(saved.open);
+        if (typeof saved.tab === "string") setServiceTab(saved.tab);
+      }
+    } catch {
+      // Storage can be unavailable (private mode); the page just starts closed.
+    }
+    return undefined;
+  }, [viewKey]);
+
+  function remember(open: Record<string, boolean>, tab: string) {
+    try {
+      window.localStorage.setItem(viewKey, JSON.stringify({ open, tab }));
+    } catch {
+      // Nothing to do: remembering is only a convenience.
+    }
+  }
+
+  function chooseTab(tab: string) {
+    setServiceTab(tab);
+    remember(expandedPaps, tab);
+  }
+
+  function setAllExpanded(ids: string[], open: boolean) {
+    setExpandedPaps((prev) => {
+      const next = { ...prev };
+      ids.forEach((id) => {
+        if (open) next[id] = true;
+        else delete next[id];
+      });
+      remember(next, serviceTab);
+      return next;
+    });
+  }
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [pageNotice, setPageNotice] = useState<string | null>(null);
 
-  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
-
   function toggleExpand(id: string) {
-    setExpandedPaps((prev) => ({ ...prev, [id]: !prev[id] }));
+    setExpandedPaps((prev) => {
+      const next = { ...prev };
+      if (next[id]) delete next[id];
+      else next[id] = true;
+      remember(next, serviceTab);
+      return next;
+    });
   }
 
-  function toggleSection(sectionKey: string) {
-    setExpandedSections((prev) => ({
-      ...prev,
-      [sectionKey]: prev[sectionKey] === undefined ? false : !prev[sectionKey],
-    }));
-  }
-
-  function isSectionOpen(sectionKey: string) {
-    return expandedSections[sectionKey] !== false; // open by default
-  }
+  // Service tabs with their PAP counts, and the PAPs shown under the current tab and search.
+  const serviceCounts = useMemo(() => {
+    const counts: Record<string, number> = { [ALL_SERVICES]: paps.length };
+    for (const p of paps) {
+      const key = serviceKey(p.service);
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    return counts;
+  }, [paps]);
+  const activeTab = serviceTab === ALL_SERVICES || serviceCounts[serviceTab] ? serviceTab : ALL_SERVICES;
+  const needle = query.trim().toLowerCase();
+  const visiblePaps = paps.filter(
+    (p) =>
+      (activeTab === ALL_SERVICES || serviceKey(p.service) === activeTab) &&
+      (!needle || p.name.toLowerCase().includes(needle))
+  );
+  // Under "All", PAPs are grouped by service in the tab order; otherwise one group.
+  const groups: { key: string; label: string | null; paps: PapWithDetails[] }[] =
+    activeTab === ALL_SERVICES
+      ? SERVICE_TABS.map((t) => ({
+          key: t.key,
+          label: t.label,
+          paps: visiblePaps.filter((p) => serviceKey(p.service) === t.key),
+        })).filter((g) => g.paps.length > 0)
+      : [{ key: activeTab, label: null, paps: visiblePaps }];
+  const visibleIds = visiblePaps.map((p) => p.id);
+  const anyOpen = visibleIds.some((id) => expandedPaps[id]);
 
   async function handleDeletePap(id: string, name: string) {
     if (!confirm(`Delete "${name}" and all its deliverables? This cannot be undone.`)) return;
@@ -1698,47 +1785,113 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
 
   return (
     <div className="space-y-6">
-      {/* Toolbar */}
+      {/* Toolbar: Add PAP, plus the less frequent actions under More */}
       <div className="flex flex-wrap items-center justify-end gap-3">
-        <div className="flex items-center gap-3">
-          {paps.length > 0 && (
-            <button
-              onClick={() => handleCopy(year, year + 1)}
-              disabled={copying}
-              className="flex items-center gap-1.5 px-3.5 py-2 border border-border hover:border-accent/50 hover:text-accent bg-surface text-ink text-xs font-mono rounded-md transition-colors cursor-pointer disabled:opacity-60"
-              title={`Copy these PAPs, their activities and focal persons into ${year + 1}`}
-            >
-              {copying ? <Loader2 size={15} className="animate-spin" /> : <Copy size={15} />}
-              <span>Copy to {year + 1}</span>
-            </button>
-          )}
-          <button
-            onClick={() => downloadActivityTemplate({ year, papNames: paps.map((p) => p.name) })}
-            className="flex items-center gap-1.5 px-3.5 py-2 border border-border hover:border-emerald-500 hover:text-emerald-700 bg-surface text-ink text-xs font-mono rounded-md transition-colors cursor-pointer shadow-2xs"
-            title={`Excel template for importing activities into any ${year} PAP, with a PAP column`}
+        <details ref={moreRef} className="relative">
+          <summary
+            className="list-none [&::-webkit-details-marker]:hidden flex items-center gap-1.5 px-3.5 py-2 border border-border hover:border-accent/50 hover:text-accent bg-surface text-ink text-xs font-mono rounded-md transition-colors cursor-pointer"
+            title="Copy, template and import"
           >
-            <FileSpreadsheet size={15} className="text-emerald-600" />
-            <span>{year} Template</span>
-          </button>
-          {paps.length > 0 && (
+            {copying ? <Loader2 size={15} className="animate-spin" /> : <Ellipsis size={15} />}
+            <span>More</span>
+          </summary>
+          <div className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-border bg-surface p-1 shadow-lg">
+            {paps.length > 0 && (
+              <button
+                onClick={() => {
+                  moreRef.current?.removeAttribute("open");
+                  handleCopy(year, year + 1);
+                }}
+                disabled={copying}
+                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-mono text-ink hover:bg-ink/[0.04] cursor-pointer disabled:opacity-60"
+                title={`Copy these PAPs, their activities and focal persons into ${year + 1}`}
+              >
+                <Copy size={14} /> Copy PAPs to {year + 1}
+              </button>
+            )}
             <button
-              onClick={() => setDialog({ kind: "importYear" })}
-              className="flex items-center gap-1.5 px-3.5 py-2 border border-border hover:border-emerald-500 hover:text-emerald-700 bg-surface text-ink text-xs font-mono rounded-md transition-colors cursor-pointer shadow-2xs"
-              title={`Import activities for several ${year} PAPs from one Excel file`}
+              onClick={() => {
+                moreRef.current?.removeAttribute("open");
+                downloadActivityTemplate({ year, papNames: paps.map((p) => p.name) });
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-mono text-ink hover:bg-ink/[0.04] cursor-pointer"
+              title={`Excel template for importing activities into any ${year} PAP, with a PAP column`}
             >
-              <Upload size={15} className="text-emerald-600" />
-              <span>Import for {year}</span>
+              <FileSpreadsheet size={14} className="text-emerald-600" /> Download {year} template
             </button>
-          )}
-          <button
-            onClick={() => setDialog({ kind: "addPap" })}
-            className="flex items-center gap-2 px-4 py-2 bg-accent hover:bg-accent-600 text-white text-sm font-mono rounded-md transition-colors cursor-pointer shadow-sm"
-          >
-            <Plus size={15} />
-            Add PAP
-          </button>
-        </div>
+            {paps.length > 0 && (
+              <button
+                onClick={() => {
+                  moreRef.current?.removeAttribute("open");
+                  setDialog({ kind: "importYear" });
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-mono text-ink hover:bg-ink/[0.04] cursor-pointer"
+                title={`Import activities for several ${year} PAPs from one Excel file`}
+              >
+                <Upload size={14} className="text-emerald-600" /> Import activities for {year}
+              </button>
+            )}
+          </div>
+        </details>
+        <button
+          onClick={() => setDialog({ kind: "addPap" })}
+          className="flex items-center gap-2 px-4 py-2 bg-accent hover:bg-accent-600 text-white text-sm font-mono rounded-md transition-colors cursor-pointer shadow-sm"
+        >
+          <Plus size={15} />
+          Add PAP
+        </button>
       </div>
+
+      {/* Service tabs, search, expand/collapse all */}
+      {paps.length > 0 && (
+        <div className="space-y-3">
+          <div role="tablist" aria-label="Service" className="flex flex-wrap gap-x-1 border-b border-border">
+            {[{ key: ALL_SERVICES, label: "All" }, ...SERVICE_TABS].map((t) => {
+              const count = serviceCounts[t.key] ?? 0;
+              if (t.key === NO_SERVICE && count === 0) return null;
+              const selected = activeTab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => chooseTab(t.key)}
+                  className={`-mb-px border-b-2 px-3 py-2 text-sm transition-colors cursor-pointer ${
+                    selected ? "border-accent text-accent font-medium" : "border-transparent text-ink-400 hover:text-ink"
+                  } ${t.key === NO_SERVICE ? "text-amber-700" : ""}`}
+                >
+                  {t.label}
+                  <span className="ml-1.5 font-mono text-[11px] text-ink-400">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="relative block w-full sm:w-72">
+              <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search PAPs (e.g. LFS, ASPBI)"
+                aria-label="Search PAPs by name"
+                className="w-full rounded-md border border-border bg-surface py-1.5 pl-8 pr-3 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/20"
+              />
+            </label>
+            {visibleIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setAllExpanded(visibleIds, !anyOpen)}
+                className="flex items-center gap-1.5 text-xs font-mono text-ink-400 hover:text-accent cursor-pointer"
+              >
+                {anyOpen ? <ChevronsDownUp size={14} /> : <ChevronsUpDown size={14} />}
+                {anyOpen ? "Collapse all" : "Expand all"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {pageError && (
         <div className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 text-xs p-3 rounded-lg">
@@ -1789,16 +1942,46 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
           </div>
         </div>
       ) : (
-        <div className="space-y-4">
-          {paps.map((pap) => {
-            const isExpanded = expandedPaps[pap.id] ?? true;
+        <div className="space-y-6">
+          {visiblePaps.length === 0 && (
+            <div className="rounded-xl border border-dashed border-border bg-surface px-5 py-10 text-center text-sm text-ink-400">
+              {needle ? <>No PAPs match &ldquo;{query.trim()}&rdquo; here.</> : <>No PAPs under this service.</>}{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  chooseTab(ALL_SERVICES);
+                }}
+                className="text-accent hover:underline cursor-pointer"
+              >
+                Show all PAPs
+              </button>
+            </div>
+          )}
+          {groups.map((group) => (
+          <section key={group.key} className="space-y-3">
+            {group.label && (
+              <h2 className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-ink-400">
+                {group.label}
+                <span className="text-ink-400/70">· {group.paps.length}</span>
+              </h2>
+            )}
+          {group.paps.map((pap) => {
+            const isExpanded = !!expandedPaps[pap.id];
             const monthlyCount = pap.activities.filter((a) => a.activity_type === "monthly").length;
             const quarterlyCount = pap.activities.filter((a) => a.activity_type === "quarterly").length;
             const oneTimeCount = pap.activities.filter((a) => a.activity_type === "one-time").length;
 
-            const isMonthlyOpen = isSectionOpen(`${pap.id}__monthly`);
-            const isQuarterlyOpen = isSectionOpen(`${pap.id}__quarterly`);
-            const isOneTimeOpen = isSectionOpen(`${pap.id}__onetime`);
+            // One frequency at a time: the one picked, else the first that has deliverables.
+            const freqs = FREQS.filter((f) =>
+              f.id === "monthly" ? monthlyCount > 0 : f.id === "quarterly" ? quarterlyCount > 0 : oneTimeCount > 0
+            );
+            const activeFreq: FreqId | undefined = freqs.some((f) => f.id === freqTab[pap.id])
+              ? freqTab[pap.id]
+              : freqs[0]?.id;
+            const isMonthlyOpen = activeFreq === "monthly";
+            const isQuarterlyOpen = activeFreq === "quarterly";
+            const isOneTimeOpen = activeFreq === "one-time";
 
             return (
               <div
@@ -1806,7 +1989,7 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                 className="bg-surface border border-border rounded-xl overflow-hidden shadow-sm transition-all"
               >
                 {/* PAP Card Header */}
-                <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 bg-surface border-b border-border/60">
+                <div className={`p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 bg-surface ${isExpanded ? "border-b border-border/60" : ""}`}>
                   <div className="flex items-center gap-3 flex-1 min-w-[260px]">
                     <button
                       type="button"
@@ -1826,7 +2009,14 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                       </p>
                       <div className="flex items-center gap-2">
                         <h3 className="font-display font-semibold text-base text-ink">
-                          {pap.name}
+                          <button
+                            type="button"
+                            onClick={() => toggleExpand(pap.id)}
+                            aria-expanded={isExpanded}
+                            className="text-left hover:text-accent transition-colors cursor-pointer"
+                          >
+                            {pap.name}
+                          </button>
                         </h3>
                         <button
                           onClick={() => setDialog({ kind: "editPap", pap })}
@@ -1936,31 +2126,31 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                       </div>
                     ) : (
                       <div className="space-y-4">
-                        {/* 1. Monthly Collapsible Section */}
-                        {monthlyCount > 0 && (
+                        {freqs.length > 1 && (
+                          <div role="tablist" aria-label={`${pap.name} deliverables`} className="inline-flex rounded-lg border border-border bg-surface p-0.5">
+                            {freqs.map((f) => {
+                              const n = f.id === "monthly" ? monthlyCount : f.id === "quarterly" ? quarterlyCount : oneTimeCount;
+                              const selected = activeFreq === f.id;
+                              return (
+                                <button
+                                  key={f.id}
+                                  type="button"
+                                  role="tab"
+                                  aria-selected={selected}
+                                  onClick={() => setFreqTab((prev) => ({ ...prev, [pap.id]: f.id }))}
+                                  className={`rounded-md px-3 py-1.5 text-xs font-mono font-semibold transition-colors cursor-pointer ${
+                                    selected ? f.on : "text-ink-400 hover:text-ink"
+                                  }`}
+                                >
+                                  {f.label} <span className="font-normal opacity-80">{n}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                        {/* 1. Monthly Section */}
+                        {isMonthlyOpen && (
                           <div className="border border-blue-200/80 rounded-xl overflow-hidden bg-surface shadow-2xs">
-                            {/* Collapsible Header */}
-                            <button
-                              type="button"
-                              onClick={() => toggleSection(`${pap.id}__monthly`)}
-                              className="w-full px-4 py-3 bg-blue-50/70 hover:bg-blue-100/50 border-b border-blue-200/70 flex items-center justify-between transition-colors cursor-pointer text-left"
-                            >
-                              <div className="flex items-center gap-2.5">
-                                <div className="p-1 rounded bg-blue-600 text-white">
-                                  <CalendarDays size={13} />
-                                </div>
-                                <span className="font-display font-semibold text-xs text-blue-950 uppercase tracking-wider">
-                                  Monthly Deliverables
-                                </span>
-                                <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-blue-200/70 text-blue-900 font-bold">
-                                  {monthlyCount} {monthlyCount === 1 ? "activity" : "activities"}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1.5 text-blue-700 text-xs font-mono font-medium">
-                                <span>{isMonthlyOpen ? "Hide" : "Show"}</span>
-                                {isMonthlyOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                              </div>
-                            </button>
 
                             {/* Monthly Items List */}
                             {isMonthlyOpen && (
@@ -2041,31 +2231,9 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                           </div>
                         )}
 
-                        {/* 2. Quarterly Collapsible Section */}
-                        {quarterlyCount > 0 && (
+                        {/* 2. Quarterly Section */}
+                        {isQuarterlyOpen && (
                           <div className="border border-purple-200/80 rounded-xl overflow-hidden bg-surface shadow-2xs">
-                            {/* Collapsible Header */}
-                            <button
-                              type="button"
-                              onClick={() => toggleSection(`${pap.id}__quarterly`)}
-                              className="w-full px-4 py-3 bg-purple-50/70 hover:bg-purple-100/50 border-b border-purple-200/70 flex items-center justify-between transition-colors cursor-pointer text-left"
-                            >
-                              <div className="flex items-center gap-2.5">
-                                <div className="p-1 rounded bg-purple-600 text-white">
-                                  <CalendarDays size={13} />
-                                </div>
-                                <span className="font-display font-semibold text-xs text-purple-950 uppercase tracking-wider">
-                                  Quarterly Deliverables
-                                </span>
-                                <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-purple-200/70 text-purple-900 font-bold">
-                                  {quarterlyCount} {quarterlyCount === 1 ? "activity" : "activities"}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1.5 text-purple-700 text-xs font-mono font-medium">
-                                <span>{isQuarterlyOpen ? "Hide" : "Show"}</span>
-                                {isQuarterlyOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                              </div>
-                            </button>
 
                             {/* Quarterly Items List */}
                             {isQuarterlyOpen && (
@@ -2148,31 +2316,9 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                           </div>
                         )}
 
-                        {/* 3. One-Time Collapsible Section */}
-                        {oneTimeCount > 0 && (
+                        {/* 3. One-Time Section */}
+                        {isOneTimeOpen && (
                           <div className="border border-amber-200/80 rounded-xl overflow-hidden bg-surface shadow-2xs">
-                            {/* Collapsible Header */}
-                            <button
-                              type="button"
-                              onClick={() => toggleSection(`${pap.id}__onetime`)}
-                              className="w-full px-4 py-3 bg-amber-50/70 hover:bg-amber-100/50 border-b border-amber-200/70 flex items-center justify-between transition-colors cursor-pointer text-left"
-                            >
-                              <div className="flex items-center gap-2.5">
-                                <div className="p-1 rounded bg-amber-600 text-white">
-                                  <CalendarDays size={13} />
-                                </div>
-                                <span className="font-display font-semibold text-xs text-amber-950 uppercase tracking-wider">
-                                  One-Time Deliverables
-                                </span>
-                                <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-amber-200/70 text-amber-900 font-bold">
-                                  {oneTimeCount} {oneTimeCount === 1 ? "activity" : "activities"}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1.5 text-amber-700 text-xs font-mono font-medium">
-                                <span>{isOneTimeOpen ? "Hide" : "Show"}</span>
-                                {isOneTimeOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                              </div>
-                            </button>
 
                             {/* One-time Items List */}
                             {isOneTimeOpen && (
@@ -2237,6 +2383,8 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
               </div>
             );
           })}
+          </section>
+          ))}
         </div>
       )}
 
