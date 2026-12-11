@@ -4,6 +4,7 @@ import { logout } from "@/app/login/actions";
 import { getMe } from "@/lib/me";
 import { getNotifications } from "@/lib/notifications";
 import NotificationBell from "./notification-bell";
+import { SidebarToggle } from "./sidebar-shell";
 
 // Every portal page is behind sign-in (see app/(portal)/layout.tsx), so there is always a user here.
 export default async function Topbar() {
@@ -19,8 +20,12 @@ export default async function Topbar() {
     .slice(0, 2);
 
   return (
-    <header className="h-14 border-b border-border bg-surface/80 backdrop-blur flex items-center justify-end px-6 md:px-8 sticky top-0 z-10">
-      <div className="flex items-center gap-3" title={role}>
+    <header className="h-14 border-b border-border bg-surface/80 backdrop-blur flex items-center justify-between gap-3 px-3 sm:px-6 md:px-8 sticky top-0 z-30">
+      <div className="flex items-center gap-2">
+        <SidebarToggle />
+        <span className="font-display text-sm font-semibold text-ink md:hidden">SOCD Portal</span>
+      </div>
+      <div className="flex items-center gap-1.5 sm:gap-3" title={role}>
         <NotificationBell data={notifications} />
         <div className="w-8 h-8 rounded-full bg-accent text-white flex items-center justify-center text-xs font-medium">
           {initials}

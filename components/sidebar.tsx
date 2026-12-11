@@ -2,6 +2,7 @@ import Link from "next/link";
 import { getMe } from "@/lib/me";
 import { modulesFor, type Module } from "@/lib/nav";
 import { getReleasedYears } from "@/lib/rating-release";
+import { SidebarFrame } from "./sidebar-shell";
 
 function NavLink({ m }: { m: Module }) {
   const Icon = m.icon;
@@ -27,7 +28,7 @@ export default async function Sidebar() {
   const settings = modules.filter((m) => m.settings);
 
   return (
-    <aside className="hidden md:flex w-60 shrink-0 flex-col bg-ink text-white">
+    <SidebarFrame>
       <div className="px-6 py-5 border-b border-white/10">
         <p className="font-display font-semibold text-base">SOCD Portal</p>
       </div>
@@ -45,6 +46,6 @@ export default async function Sidebar() {
           </div>
         )}
       </nav>
-    </aside>
+    </SidebarFrame>
   );
 }

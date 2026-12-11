@@ -69,7 +69,7 @@ export default function NotificationBell({ data }: { data: Notifications | null 
         )}
       </button>
       {open && (
-        <div className="absolute right-0 mt-2 w-[22rem] max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-surface shadow-xl z-50">
+        <div className="fixed inset-x-3 top-14 sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mt-2 sm:w-[22rem] max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-border bg-surface shadow-xl z-50">
           <div className="px-4 py-3 border-b border-border">
             <p className="text-sm font-semibold text-ink">Notifications</p>
             <p className="text-[11px] text-ink-400">

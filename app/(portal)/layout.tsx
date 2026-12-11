@@ -1,4 +1,6 @@
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { SidebarProvider } from "@/components/sidebar-shell";
 import Sidebar from "@/components/sidebar";
 import Topbar from "@/components/topbar";
 import { getMeResult } from "@/lib/me";
@@ -18,13 +20,18 @@ export default async function PortalLayout({
   if (status === 503) redirect("/login?error=maintenance");
   if (status < 200 || status >= 300) redirect("/login?error=unavailable");
 
+  // Desktop: whether the sidebar was hidden last time (set by the menu button).
+  const sidebarHidden = (await cookies()).get("sidebar")?.value === "hidden";
+
   return (
-    <div className="flex min-h-screen">
-      <Sidebar />
-      <div className="flex-1 flex flex-col min-w-0">
-        <Topbar />
-        <main className="flex-1 p-6 md:p-8">{children}</main>
+    <SidebarProvider initialHidden={sidebarHidden}>
+      <div className="flex min-h-screen">
+        <Sidebar />
+        <div className="flex-1 flex flex-col min-w-0">
+          <Topbar />
+          <main className="flex-1 px-4 py-5 sm:p-6 md:p-8">{children}</main>
+        </div>
       </div>
-    </div>
+    </SidebarProvider>
   );
 }
