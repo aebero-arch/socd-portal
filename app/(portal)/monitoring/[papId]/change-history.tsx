@@ -41,7 +41,7 @@ export default function ChangeHistoryButton({ papId, office }: { papId: string; 
       <button
         type="button"
         onClick={show}
-        className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-mono text-ink-400 hover:text-ink hover:border-ink/30 transition-colors cursor-pointer"
+        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-xs font-medium text-ink-700 hover:bg-ink-50 hover:text-ink transition-colors cursor-pointer"
         title="Who changed what, and when"
       >
         <History size={13} /> History

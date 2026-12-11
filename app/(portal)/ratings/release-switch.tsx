@@ -40,15 +40,15 @@ export default function ReleaseSwitch({ year, released }: { year: number; releas
         aria-checked={released}
         onClick={toggle}
         disabled={busy}
-        className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md border text-xs font-mono transition-colors cursor-pointer disabled:opacity-60 ${
+        className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 ${
           released
-            ? "bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100"
-            : "bg-surface border-border text-ink-400 hover:text-ink hover:border-ink/30"
+            ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+            : "border-border bg-surface text-ink-700 hover:bg-ink-50 hover:text-ink"
         }`}
         title={released ? "PSO accounts can see these ratings. Click to hide them." : "PSO accounts can't see these ratings yet. Click to show them."}
       >
-        {busy ? <Loader2 size={14} className="animate-spin" /> : released ? <Eye size={14} /> : <EyeOff size={14} />}
-        {released ? `${year} ratings visible to PSO` : `${year} ratings hidden from PSO`}
+        {busy ? <Loader2 size={13} className="animate-spin" /> : released ? <Eye size={13} /> : <EyeOff size={13} />}
+        {released ? "Ratings visible to PSO" : "Ratings hidden from PSO"}
       </button>
       {error && <p className="text-[11px] text-red-600">{error}</p>}
     </div>

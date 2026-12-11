@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Globe, UserRound, UserCog } from "lucide-react";
+import { Globe, Pencil } from "lucide-react";
 import type { FocalAssignment, Pap, PapActivity, PapFaScores, PapSubmission, PapWorkload, PortalRole, RatingSettings, StaffOption } from "@/lib/types";
 import { getPapFaScores } from "@/lib/fa-actions";
 import { DOMAIN_PARENT, REGIONAL_FOCAL, papCoverage, provinceOf } from "@/lib/types";
@@ -99,99 +99,54 @@ export default function PapDetailClient({
   const canSetFocal = onProvince && (isRSSO || (isPSO && userOffice === provinceOf(activeTab)));
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* Regional focal person and alternate (RSSO staff); only RSSO/SuperAdmin set them */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-border bg-surface px-4 py-2.5 text-xs">
-        <span className="flex items-center gap-1.5 text-ink-400 font-mono text-[10px] uppercase tracking-wider">
-          <UserRound size={12} /> Regional
-        </span>
-        <span>
-          <span className="text-ink-400">Focal person: </span>
-          {regional?.focal_name ? (
-            <strong className="font-medium text-ink">{regional.focal_name}</strong>
-          ) : (
-            <span className="text-amber-700">not set</span>
-          )}
-        </span>
-        <span>
-          <span className="text-ink-400">Alternate: </span>
-          {regional?.alternate_name ? (
-            <strong className="font-medium text-ink">{regional.alternate_name}</strong>
-          ) : (
-            <span className="text-ink-400">—</span>
-          )}
-        </span>
-        {isRSSO && (
-          <button
-            type="button"
-            onClick={() => setEditingFocal("regional")}
-            className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-md text-xs font-mono text-ink hover:border-accent/50 hover:text-accent transition-colors cursor-pointer"
-          >
-            <UserCog size={13} /> {regional?.focal_id || regional?.alternate_id ? "Change" : "Set"} regional
-          </button>
+    <div className="flex flex-col gap-5">
+      {/* Province tabs */}
+      <nav aria-label="Provinces" className="-mx-1 overflow-x-auto">
+        <div className="flex min-w-max items-center gap-1 border-b border-border px-1">
+          {tabs.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                aria-current={isActive ? "page" : undefined}
+                className={`-mb-px flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm transition-colors cursor-pointer ${
+                  isActive
+                    ? "border-accent font-medium text-ink"
+                    : "border-transparent text-ink-400 hover:text-ink"
+                }`}
+              >
+                {tab.id === ALL_TAB && <Globe size={13} className={isActive ? "text-accent" : ""} />}
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Focal persons: the regional pair, and the pair for the province on screen */}
+      <div className="flex flex-col gap-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-8">
+        <FocalLine
+          label="Regional focal"
+          focalName={regional?.focal_name}
+          alternateName={regional?.alternate_name}
+          onEdit={isRSSO ? () => setEditingFocal("regional") : undefined}
+        />
+        {onProvince && (
+          <FocalLine
+            label={`${focalOffice} focal`}
+            hint={isDomain ? `${provinceOf(activeTab)} staff` : undefined}
+            focalName={current?.focal_name}
+            alternateName={current?.alternate_name}
+            onEdit={canSetFocal ? () => setEditingFocal("province") : undefined}
+          />
         )}
       </div>
 
-      {/* Province tab bar */}
-      <div className="flex items-center gap-0.5 border-b border-border overflow-x-auto pb-0">
-        {tabs.map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`
-                flex items-center gap-1.5 px-4 py-2.5 text-xs font-mono whitespace-nowrap border-b-2 -mb-px transition-colors
-                ${isActive
-                  ? "border-accent text-accent"
-                  : "border-transparent text-ink-400 hover:text-ink hover:border-ink/20"}
-              `}
-            >
-              {tab.id === ALL_TAB && <Globe size={12} />}
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Focal persons of the province shown */}
-      {onProvince && (
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-border bg-surface px-4 py-2.5 text-xs">
-          <span className="flex items-center gap-1.5 text-ink-400 font-mono text-[10px] uppercase tracking-wider">
-            <UserRound size={12} /> {focalOffice}
-            {isDomain && <span className="normal-case tracking-normal">· {provinceOf(activeTab)} staff</span>}
-          </span>
-          <span>
-            <span className="text-ink-400">Focal person: </span>
-            {current?.focal_name ? (
-              <strong className="font-medium text-ink">{current.focal_name}</strong>
-            ) : (
-              <span className="text-amber-700">not set</span>
-            )}
-          </span>
-          <span>
-            <span className="text-ink-400">Alternate: </span>
-            {current?.alternate_name ? (
-              <strong className="font-medium text-ink">{current.alternate_name}</strong>
-            ) : (
-              <span className="text-ink-400">—</span>
-            )}
-          </span>
-          {canSetFocal && (
-            <button
-              type="button"
-              onClick={() => setEditingFocal("province")}
-              className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-md text-xs font-mono text-ink hover:border-accent/50 hover:text-accent transition-colors cursor-pointer"
-            >
-              <UserCog size={13} /> {current?.focal_id || current?.alternate_id ? "Change" : "Set"} focal persons
-            </button>
-          )}
-        </div>
-      )}
-
       {/* Tab content */}
       {notCovered ? (
-        <div className="rounded-lg border border-border bg-surface px-4 py-6 text-sm text-ink-400 text-center">
+        <div className="rounded-lg border border-dashed border-border bg-surface px-4 py-10 text-sm text-ink-400 text-center">
           {pap.name} doesn&apos;t run in {userOffice}, so it has nothing to submit or rate there.
         </div>
       ) : activeTab === ALL_TAB && isRSSO ? (
@@ -247,6 +202,46 @@ export default function PapDetailClient({
           />
         );
       })()}
+    </div>
+  );
+}
+
+/** One focal pair, read as a sentence: "Regional focal · Juan Dela Cruz · alt. Ana Reyes  Edit". */
+function FocalLine({
+  label,
+  hint,
+  focalName,
+  alternateName,
+  onEdit,
+}: {
+  label: string;
+  hint?: string;
+  focalName?: string | null;
+  alternateName?: string | null;
+  onEdit?: () => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span className="text-xs text-ink-400">
+        {label}
+        {hint && <span className="text-ink-400/70"> ({hint})</span>}
+      </span>
+      {focalName ? (
+        <span className="font-medium text-ink">{focalName}</span>
+      ) : (
+        <span className="text-amber-700">Not set</span>
+      )}
+      {alternateName && <span className="text-xs text-ink-400">alt. {alternateName}</span>}
+      {onEdit && (
+        <button
+          type="button"
+          onClick={onEdit}
+          className="inline-flex items-center gap-1 rounded px-1 text-xs text-ink-400 hover:text-accent transition-colors cursor-pointer"
+          aria-label={`${focalName || alternateName ? "Change" : "Set"} ${label.toLowerCase()} persons`}
+        >
+          <Pencil size={11} /> {focalName || alternateName ? "Change" : "Set"}
+        </button>
+      )}
     </div>
   );
 }

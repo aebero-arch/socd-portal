@@ -40,9 +40,14 @@ export default async function MonitoringPage({ searchParams }: Props) {
       <PageHeader
         title={`${year} PAP Monitoring`}
         actions={
-          <div className="flex flex-wrap items-center justify-end gap-3">
-            {canRelease && <ReleaseSwitch year={year} released={releasedYears.includes(year)} />}
-            {canRelease && <LockSwitch year={year} locked={locked} />}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {canRelease && (
+              <>
+                <ReleaseSwitch year={year} released={releasedYears.includes(year)} />
+                <LockSwitch year={year} locked={locked} />
+                <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden />
+              </>
+            )}
             <YearSelect
               years={[...yearInfo.years, yearInfo.current_year]}
               value={year}

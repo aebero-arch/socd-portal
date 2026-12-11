@@ -1,10 +1,11 @@
 "use client";
 
 import { Fragment } from "react";
-import { DELIVERABLE_LABEL, deliverableState, todayInManila, type DeliverableState } from "@/lib/deliverable";
+import { DELIVERABLE_LABEL, deliverableState, todayInManila } from "@/lib/deliverable";
 import { PSO_OFFICES, dueFor } from "@/lib/types";
 import type { FocalAssignment, PapActivity, PapSubmission } from "@/lib/types";
-import { CheckCircle2, Clock, MinusCircle, CalendarDays } from "lucide-react";
+import { MinusCircle } from "lucide-react";
+import { CategoryRow, PeriodRow, StatusPill, tdCls, thCls } from "./monitoring-ui";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -178,15 +179,7 @@ function fmtDate(iso: string | null) {
   return `${m}/${d}/${y}`;
 }
 
-const CHIP_STYLE: Record<DeliverableState, string> = {
-  upcoming: "bg-ink/[0.03] text-ink-400 border-border hover:bg-ink/[0.06]",
-  due_soon: "bg-amber-50 text-amber-700 border-amber-200/60 hover:bg-amber-100",
-  overdue: "bg-red-50 text-red-700 border-red-200/60 hover:bg-red-100",
-  on_time: "bg-emerald-50 text-emerald-700 border-emerald-200/60 hover:bg-emerald-100",
-  late: "bg-orange-50 text-orange-700 border-orange-200/60 hover:bg-orange-100",
-};
-
-function StatusChip({
+function StatusCell({
   deadline,
   sub,
   office,
@@ -203,12 +196,12 @@ function StatusChip({
   const submitted = state === "on_time" || state === "late";
   return (
     <button
+      type="button"
       onClick={onSelect}
-      title={`${office} — ${DELIVERABLE_LABEL[state]}`}
-      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono border transition-colors cursor-pointer ${CHIP_STYLE[state]}`}
+      title={`${office} — ${DELIVERABLE_LABEL[state]}. Open ${office}'s tab.`}
+      className="rounded-full transition-opacity hover:opacity-80 cursor-pointer"
     >
-      {submitted ? <CheckCircle2 size={10} /> : <Clock size={10} />}
-      {submitted ? fmtDate(sub!.actual_submission) : DELIVERABLE_LABEL[state]}
+      <StatusPill state={state}>{submitted ? fmtDate(sub!.actual_submission) : undefined}</StatusPill>
     </button>
   );
 }
@@ -222,120 +215,76 @@ export default function AllProvincesTab({ activities, submissions, focal, office
 
   if (activities.length === 0) {
     return (
-      <div className="py-16 text-center">
-        <MinusCircle size={36} className="mx-auto text-ink-400/20 mb-3" />
-        <p className="font-mono text-[11px] text-ink-400/50 uppercase tracking-widest">
-          No activities defined
-        </p>
+      <div className="rounded-lg border border-dashed border-border bg-surface py-14 text-center">
+        <MinusCircle size={28} className="mx-auto mb-2 text-ink-400/30" />
+        <p className="text-sm text-ink-400">No deliverables yet. Add them in PAP Configuration.</p>
       </div>
     );
   }
 
   const hierarchicalGroups = groupActivitiesHierarchical(activities);
+  const colCount = 2 + offices.length;
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-border bg-surface shadow-sm">
-      <table className="min-w-full text-sm">
-        <thead>
-          <tr className="bg-ink/5 border-b border-border">
-            <th className="px-3 py-3 text-left font-mono text-[10px] uppercase tracking-wider text-ink-400 whitespace-nowrap">
-              Period
-            </th>
-            <th className="px-3 py-3 text-left font-mono text-[10px] uppercase tracking-wider text-ink-400 min-w-[280px]">
-              Output / Deliverable
-            </th>
-            <th className="px-3 py-3 text-left font-mono text-[10px] uppercase tracking-wider text-ink-400 whitespace-nowrap">
-              Deadline
-            </th>
-            {offices.map((office) => {
-              // Each province and domain (Davao City) has its own focal persons.
-              const a = focal.find((f) => f.office === office);
-              return (
-                <th
-                  key={office}
-                  className="px-3 py-3 text-center align-top font-mono text-[10px] uppercase tracking-wider text-ink-400 whitespace-nowrap"
-                >
-                  <span title={office}>{PROVINCE_SHORT[office] ?? office}</span>
-                  <span
-                    className={`block mt-0.5 max-w-[120px] mx-auto truncate normal-case tracking-normal font-body text-[10px] ${
-                      a?.focal_name ? "text-ink-700" : "text-amber-700"
-                    }`}
-                    title={a?.focal_name ? `Focal: ${a.focal_name}${a.alternate_name ? ` · Alternate: ${a.alternate_name}` : ""}` : "No focal person yet"}
-                  >
-                    {a?.focal_name ?? "No focal yet"}
-                  </span>
-                </th>
-              );
-            })}
-          </tr>
-        </thead>
-        {hierarchicalGroups.map((cat) => (
-          <tbody key={cat.key} className="divide-y divide-border/50">
-            {/* Level 1 Category Header: Monthly, Quarterly, One-Time */}
-            <tr className={`${cat.colorClass} border-t-2 border-border font-display`}>
-              <td colSpan={3 + offices.length} className="px-4 py-2 font-bold text-xs uppercase tracking-wider">
-                {cat.title}
-              </td>
+    <div className="flex flex-col gap-2">
+      <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+        <table className="min-w-full text-sm">
+          <thead className="border-b border-border">
+            <tr>
+              <th className={`${thCls} min-w-[240px]`}>Deliverable</th>
+              <th className={thCls}>Due</th>
+              {offices.map((office) => {
+                // Each province and domain (Davao City) has its own focal persons.
+                const a = focal.find((f) => f.office === office);
+                return (
+                  <th key={office} className={`${thCls} text-center`}>
+                    <button
+                      type="button"
+                      onClick={() => onSelectProvince(office)}
+                      className="font-semibold text-ink-700 hover:text-accent cursor-pointer"
+                      title={`Open ${office}`}
+                    >
+                      {PROVINCE_SHORT[office] ?? office}
+                    </button>
+                    <span
+                      className={`mx-auto mt-0.5 block max-w-[120px] truncate font-normal ${a?.focal_name ? "text-ink-400" : "text-amber-700"}`}
+                      title={a?.focal_name ? `Focal: ${a.focal_name}${a.alternate_name ? ` · Alternate: ${a.alternate_name}` : ""}` : "No focal person yet"}
+                    >
+                      {a?.focal_name ?? "No focal yet"}
+                    </span>
+                  </th>
+                );
+              })}
             </tr>
-
-            {/* Level 2 Sub-groups: Months, Quarters, etc. */}
-            {cat.subGroups.map((subGroup) => (
-              <Fragment key={subGroup.key}>
-                {cat.key !== "one-time" && (
-                  <tr className="bg-ink/[0.02] border-t border-border/70">
-                    <td colSpan={3 + offices.length} className="px-4 py-1.5">
-                      <div className="flex items-center gap-2">
-                        <CalendarDays size={12} className="text-accent" />
-                        <span className="font-mono font-semibold text-xs text-ink-700">
-                          {subGroup.title}
-                        </span>
-                        <span className="text-[10px] font-mono text-ink-400">
-                          ({subGroup.activities.length} item{subGroup.activities.length !== 1 ? "s" : ""})
-                        </span>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-
-                {subGroup.activities.map((act) => {
-                  const [y, m, d] = act.deadline.split("-");
-                  const periodText = act.activity_type === "monthly"
-                    ? getActivityMonth(act)
-                    : act.activity_type === "quarterly"
-                    ? getActivityQuarter(act)
-                    : "";
-
-                  return (
-                    <tr key={act.id} className="hover:bg-ink/[0.02] transition-colors">
-                      {/* Period */}
-                      <td className="px-3 py-3 whitespace-nowrap">
-                        <span className="text-xs text-ink-500 font-mono">
-                          {periodText || <span className="text-ink-300">—</span>}
-                        </span>
+          </thead>
+          {hierarchicalGroups.map((cat) => (
+            <tbody key={cat.key}>
+              <CategoryRow
+                catKey={cat.key}
+                title={cat.title}
+                count={cat.subGroups.reduce((n, g) => n + g.activities.length, 0)}
+                colSpan={colCount}
+              />
+              {cat.subGroups.map((subGroup) => (
+                <Fragment key={subGroup.key}>
+                  {cat.key !== "one-time" && (
+                    <PeriodRow title={subGroup.title} count={subGroup.activities.length} colSpan={colCount} />
+                  )}
+                  {subGroup.activities.map((act) => (
+                    <tr key={act.id} className="border-t border-border/50 transition-colors hover:bg-ink-50/40">
+                      <td className={`${tdCls} max-w-[320px]`}>
+                        <span className="line-clamp-2 leading-snug text-ink">{act.output_deliverable}</span>
                       </td>
-
-                      {/* Deliverable */}
-                      <td className="px-3 py-3 max-w-[280px]">
-                        <span className="text-xs text-ink leading-snug line-clamp-2 font-body">
-                          {act.output_deliverable}
-                        </span>
+                      <td className={`${tdCls} whitespace-nowrap`}>
+                        <span className="font-mono text-xs text-ink-700">{fmtDate(act.deadline)}</span>
                       </td>
-
-                      {/* Deadline */}
-                      <td className="px-3 py-3 whitespace-nowrap">
-                        <span className="text-xs font-mono text-ink-400">
-                          {`${m}/${d}/${y}`}
-                        </span>
-                      </td>
-
-                      {/* Province status chips */}
                       {offices.map((office) => {
                         const sub = subMap.get(`${act.id}__${office}`);
                         // The province's own due end date, if RSSO set one.
                         const due = dueFor(act, sub);
                         return (
-                          <td key={office} className="px-3 py-3 text-center">
-                            <StatusChip
+                          <td key={office} className={`${tdCls} text-center`}>
+                            <StatusCell
                               deadline={due.end ?? act.deadline}
                               today={today}
                               sub={sub}
@@ -346,13 +295,16 @@ export default function AllProvincesTab({ activities, submissions, focal, office
                         );
                       })}
                     </tr>
-                  );
-                })}
-              </Fragment>
-            ))}
-          </tbody>
-        ))}
-      </table>
+                  ))}
+                </Fragment>
+              ))}
+            </tbody>
+          ))}
+        </table>
+      </div>
+      <p className="text-[11px] text-ink-400">
+        Submitted deliverables show their actual end date. Click a status or a province to open its tab.
+      </p>
     </div>
   );
 }

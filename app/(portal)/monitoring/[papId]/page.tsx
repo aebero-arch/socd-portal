@@ -48,13 +48,13 @@ export default async function PapDetailPage({ params }: Props) {
   return (
     <div>
       {/* Breadcrumb */}
-      <div className="flex items-center gap-1.5 font-mono text-[10px] text-ink-400/60 mb-4">
+      <nav aria-label="Breadcrumb" className="mb-2 flex items-center gap-1 text-xs text-ink-400">
         <Link href={`/monitoring?year=${pap.year}`} className="hover:text-accent transition-colors">
           {pap.year} PAP Monitoring
         </Link>
-        <ChevronRight size={12} />
-        <span className="text-ink-400">{pap.name}</span>
-      </div>
+        <ChevronRight size={12} className="text-ink-400/60" aria-hidden />
+        <span className="truncate text-ink-700">{pap.name}</span>
+      </nav>
 
       <PageHeader title={pap.name} />
 

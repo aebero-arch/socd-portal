@@ -39,15 +39,15 @@ export default function LockSwitch({ year, locked }: { year: number; locked: boo
         aria-checked={locked}
         onClick={toggle}
         disabled={busy}
-        className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md border text-xs font-mono transition-colors cursor-pointer disabled:opacity-60 ${
+        className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 ${
           locked
-            ? "bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
-            : "bg-surface border-border text-ink-400 hover:text-ink hover:border-ink/30"
+            ? "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+            : "border-border bg-surface text-ink-700 hover:bg-ink-50 hover:text-ink"
         }`}
         title={locked ? `${year} is locked. Click to unlock it.` : `Lock ${year} once its ratings are final.`}
       >
-        {busy ? <Loader2 size={14} className="animate-spin" /> : locked ? <Lock size={14} /> : <LockOpen size={14} />}
-        {locked ? `${year} locked` : `Lock ${year}`}
+        {busy ? <Loader2 size={13} className="animate-spin" /> : locked ? <Lock size={13} /> : <LockOpen size={13} />}
+        {locked ? "Locked" : "Lock year"}
       </button>
       {error && <p className="text-[11px] text-red-600">{error}</p>}
     </div>

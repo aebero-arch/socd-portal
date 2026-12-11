@@ -1,11 +1,8 @@
 "use client";
 
 import { useState, useTransition, useCallback, Fragment } from "react";
-import { DELIVERABLE_LABEL, deliverableState, todayInManila } from "@/lib/deliverable";
-import {
-  Filter,
-  RefreshCw, Edit2, CalendarDays, Calculator, Construction, Lock,
-} from "lucide-react";
+import { deliverableState, todayInManila } from "@/lib/deliverable";
+import { RefreshCw, Edit2, Calculator, Lock } from "lucide-react";
 import type { Pap, PapActivity, PapFaScores, PapSubmission, PapWorkload, PortalRole, RatingSettings } from "@/lib/types";
 import { dueFor, fmtDateRange, mayEdit, parseTopics, periodOf, provinceOf, workloadFor } from "@/lib/types";
 import { upsertSubmission, getActivities, getSubmissions } from "@/lib/monitoring-actions";
@@ -13,6 +10,7 @@ import ResponseRateCalculator from "./response-rate-calculator";
 import WorkloadPanel, { workloadRate } from "./workload-panel";
 import { FaBreakdownDialog, FaPointsCell } from "./fa-score";
 import ChangeHistoryButton from "./change-history";
+import { CategoryRow, PeriodRow, StatusPill, tdCls, thCls, toolBtn, toolSelect } from "./monitoring-ui";
 import { Dialog, DialogActions, FormError } from "@/components/dialog";
 import { RatingTypeBadges } from "@/components/rating-type";
 import { useSaveStatus } from "@/lib/form-status";
@@ -793,6 +791,14 @@ export default function ProvinceTab({
     });
   }
 
+  function clearFilters() {
+    setSelectedQuarter("");
+    setSelectedMonth("");
+    startTransition(async () => {
+      onActivitiesChange(await getActivities(pap.id));
+    });
+  }
+
   async function handleSave(activityId: string, patch: Parameters<typeof upsertSubmission>[2]) {
     const result = await upsertSubmission(activityId, office, patch);
     if (!result.success) throw new Error(result.error);
@@ -807,73 +813,78 @@ export default function ProvinceTab({
     return true;
   });
 
-  const baseHeaders = [
-    "Period", "Output / Deliverable", "Due",
-    "Actual", "RSSO Remarks", "PSO Remarks", "Response Rate (%)"
-  ];
-  // Field Awards ratings come first; IPCR ratings are a later release, so their
-  // column is off unless switched on. Both are empty until the criteria are added.
-  const ratingHeaders = [
-    "FA Timeliness",
-    "FA Quality",
-    ...(showIpcr ? ["IPCR Rating"] : []),
-  ];
-  const headers = showRatings ? [...baseHeaders, ...ratingHeaders, ""] : [...baseHeaders, ""];
+  // Columns: only those that carry information for this table.
+  const showRate = displayed.some((a) => a.response_rate_fillable);
+  const colCount = 4 + (showRate ? 1 : 0) + (showRatings ? 2 + (showIpcr ? 1 : 0) : 0) + 1;
 
   const hierarchicalGroups = groupActivitiesHierarchical(displayed);
+  const filtered = !!(selectedQuarter || selectedMonth);
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Filter toolbar */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2">
-          <Filter size={13} className="text-ink-400" />
-          <select
-            value={selectedQuarter}
-            onChange={(e) => handleQuarterChange(e.target.value)}
-            className="appearance-none rounded-md border border-border bg-surface px-3 py-1.5 pr-7 text-xs text-ink font-body focus:outline-none focus:ring-2 focus:ring-accent/20 cursor-pointer"
-          >
-            <option value="">All Quarters</option>
-            {QUARTERS.map((q) => <option key={q} value={q}>{q}</option>)}
-          </select>
-        </div>
+      {/* Toolbar: filters on the left, secondary actions on the right */}
+      <div className="flex flex-wrap items-center gap-2">
         <select
+          aria-label="Quarter"
+          value={selectedQuarter}
+          onChange={(e) => handleQuarterChange(e.target.value)}
+          className={toolSelect}
+        >
+          <option value="">All quarters</option>
+          {QUARTERS.map((q) => <option key={q} value={q}>{q}</option>)}
+        </select>
+        <select
+          aria-label="Month"
           value={selectedMonth}
           onChange={(e) => handleMonthChange(e.target.value)}
-          className="appearance-none rounded-md border border-border bg-surface px-3 py-1.5 pr-7 text-xs text-ink font-body focus:outline-none focus:ring-2 focus:ring-accent/20 cursor-pointer"
+          className={toolSelect}
         >
-          <option value="">All Months</option>
+          <option value="">All months</option>
           {MONTHS.map((m) => <option key={m} value={m}>{m}</option>)}
         </select>
-        <button
-          onClick={reload}
-          disabled={isPending}
-          className="flex items-center gap-1.5 px-3 py-1.5 border border-border rounded-md text-xs font-mono text-ink-400 hover:text-ink hover:border-ink/30 transition-colors disabled:opacity-50"
-        >
-          <RefreshCw size={12} className={isPending ? "animate-spin" : ""} />
-          Refresh
-        </button>
-        <ChangeHistoryButton papId={pap.id} office={office} />
-        {showRatings && isRSSO && (
+        {filtered && (
           <button
             type="button"
-            role="switch"
-            aria-checked={showIpcr}
-            onClick={() => setShowIpcr((v) => !v)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 border rounded-md text-xs font-mono transition-colors cursor-pointer ${
-              showIpcr ? "border-accent/40 bg-accent-50 text-accent-600" : "border-border text-ink-400 hover:text-ink hover:border-ink/30"
-            }`}
-            title="Show or hide the IPCR rating column"
+            onClick={clearFilters}
+            className="h-8 px-2 text-xs text-ink-400 hover:text-accent cursor-pointer"
           >
-            IPCR column {showIpcr ? "on" : "off"}
+            Clear
           </button>
         )}
-        <span className={`ml-auto font-mono text-[10px] px-2.5 py-1 rounded-full uppercase tracking-wider ${
-          isRSSO ? "bg-accent/10 text-accent border border-accent/20" : "bg-ink/10 text-ink-400 border border-border"
-        }`}>
-          {userRole ?? "Guest"} role
-        </span>
+
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {showRatings && isRSSO && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showIpcr}
+              onClick={() => setShowIpcr((v) => !v)}
+              className={`${toolBtn} ${showIpcr ? "border-accent/40 bg-accent-50 text-accent-600 hover:bg-accent-50" : ""}`}
+              title="Show or hide the IPCR rating column"
+            >
+              IPCR column
+            </button>
+          )}
+          <ChangeHistoryButton papId={pap.id} office={office} />
+          <button
+            type="button"
+            onClick={reload}
+            disabled={isPending}
+            className={toolBtn}
+            aria-label="Refresh"
+            title="Refresh"
+          >
+            <RefreshCw size={13} className={isPending ? "animate-spin" : ""} />
+          </button>
+        </div>
       </div>
+
+      {locked && (
+        <div role="status" className="flex items-center gap-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <Lock size={13} className="shrink-0" />
+          <span>{pap.year} is locked, so submissions can&apos;t be edited.</span>
+        </div>
+      )}
 
       {workloadOn && workload && (
         <WorkloadPanel
@@ -886,177 +897,152 @@ export default function ProvinceTab({
         />
       )}
 
-      {locked && (
-        <div role="status" className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          <Lock size={14} className="mt-0.5 shrink-0" />
-          <span>{pap.year} is locked, so submissions can&apos;t be edited.</span>
-        </div>
-      )}
-
-      {showRatings && (
-        <div role="note" className="flex items-start gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs text-ink-400">
-          <Construction size={14} className="mt-0.5 shrink-0" />
-          <span>
-            Field Awards points run from 5 (best) to 0 for Household Narrative Reports and Data Files. Hover a number
-            for a summary, or click it for the full computation. &ldquo;…&rdquo; means not rated yet.
-            {showIpcr ? " IPCR ratings will follow in a later release." : ""}
-          </span>
-        </div>
-      )}
-
-      {/* Table */}
-      <div className="overflow-x-auto rounded-lg border border-border bg-surface shadow-sm">
+      {/* Deliverables */}
+      <div className="overflow-x-auto rounded-lg border border-border bg-surface">
         <table className="min-w-full text-sm">
-          <thead>
-            <tr className="bg-ink/5 border-b border-border">
-              {headers.map((h, i) => (
-                <th key={i} className="px-3 py-3 text-left font-mono text-[10px] uppercase tracking-wider text-ink-400 whitespace-nowrap">
-                  {h}
+          <thead className="border-b border-border">
+            {showRatings && (
+              <tr>
+                <th colSpan={4 + (showRate ? 1 : 0)} />
+                <th colSpan={2 + (showIpcr ? 1 : 0)} className="px-4 pt-2.5 pb-0 text-left text-[11px] font-medium text-ink-400">
+                  <span className="border-b border-border pb-1">Field Awards points</span>
                 </th>
-              ))}
+                <th />
+              </tr>
+            )}
+            <tr>
+              <th className={`${thCls} min-w-[240px]`}>Deliverable</th>
+              <th className={thCls}>Due</th>
+              <th className={thCls}>Submitted</th>
+              <th className={`${thCls} min-w-[180px]`}>Remarks</th>
+              {showRate && <th className={`${thCls} text-right`}>Response rate</th>}
+              {showRatings && (
+                <>
+                  <th className={`${thCls} text-center`}>Timeliness</th>
+                  <th className={`${thCls} text-center`}>Quality</th>
+                  {showIpcr && <th className={thCls}>IPCR</th>}
+                </>
+              )}
+              <th className={thCls}>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           {displayed.length === 0 ? (
-            <tbody className="divide-y divide-border/50">
+            <tbody>
               <tr>
-                <td colSpan={headers.length} className="px-4 py-12 text-center">
-                  <p className="font-mono text-[11px] text-ink-400/60 uppercase tracking-widest">No activities found</p>
+                <td colSpan={colCount} className="px-4 py-14 text-center">
+                  <p className="text-sm text-ink-400">
+                    {filtered ? "No deliverables in this period." : "No deliverables yet. Add them in PAP Configuration."}
+                  </p>
                 </td>
               </tr>
             </tbody>
           ) : (
             hierarchicalGroups.map((cat) => (
-              <tbody key={cat.key} className="divide-y divide-border/50">
-                {/* Level 1 Category Header: Monthly, Quarterly, One-Time */}
-                <tr className={`${cat.colorClass} border-t-2 border-border font-display`}>
-                  <td colSpan={headers.length} className="px-4 py-2 font-bold text-xs uppercase tracking-wider">
-                    {cat.title}
-                  </td>
-                </tr>
+              <tbody key={cat.key}>
+                <CategoryRow
+                  catKey={cat.key}
+                  title={cat.title}
+                  count={cat.subGroups.reduce((n, g) => n + g.activities.length, 0)}
+                  colSpan={colCount}
+                />
 
-                {/* Level 2 Sub-groups: Months, Quarters, etc. */}
                 {cat.subGroups.map((subGroup) => (
                   <Fragment key={subGroup.key}>
                     {cat.key !== "one-time" && (
-                      <tr className="bg-ink/[0.02] border-t border-border/70">
-                        <td colSpan={headers.length} className="px-4 py-1.5">
-                          <div className="flex items-center gap-2">
-                            <CalendarDays size={12} className="text-accent" />
-                            <span className="font-mono font-semibold text-xs text-ink-700">
-                              {subGroup.title}
-                            </span>
-                            <span className="text-[10px] font-mono text-ink-400">
-                              ({subGroup.activities.length} item{subGroup.activities.length !== 1 ? "s" : ""})
-                            </span>
-                          </div>
-                        </td>
-                      </tr>
+                      <PeriodRow title={subGroup.title} count={subGroup.activities.length} colSpan={colCount} />
                     )}
 
                     {subGroup.activities.map((act) => {
-                      const sub             = subMap.get(act.id);
-
-                      const periodText = act.activity_type === "monthly"
-                        ? getActivityMonth(act)
-                        : act.activity_type === "quarterly"
-                        ? getActivityQuarter(act)
-                        : "";
+                      const sub = subMap.get(act.id);
+                      const due = dueFor(act, sub);
+                      const state = deliverableState(due.end ?? act.deadline, sub?.actual_submission, today);
 
                       return (
-                        <tr key={act.id} className="hover:bg-ink/[0.02] transition-colors group">
-                          {/* Period (Month or Quarter, blank for one-time) */}
-                          <td className="px-3 py-3 whitespace-nowrap">
-                            <span className="text-xs text-ink-500 font-mono">
-                              {periodText || <span className="text-ink-300">—</span>}
-                            </span>
-                          </td>
-
-                          {/* Deliverable */}
-                          <td className="px-3 py-3 max-w-[260px]">
-                            <span className="text-xs text-ink leading-snug line-clamp-3 font-body">{act.output_deliverable}</span>
-                            <span className="mt-1 flex flex-wrap gap-1">
+                        <tr key={act.id} className="group border-t border-border/50 transition-colors hover:bg-ink-50/40">
+                          {/* Deliverable, with its rating tags and entered scores */}
+                          <td className={`${tdCls} max-w-[320px]`}>
+                            <span className="block leading-snug text-ink line-clamp-3">{act.output_deliverable}</span>
+                            <span className="mt-1.5 flex flex-wrap gap-1 empty:hidden">
                               <RatingTypeBadges value={act} showUnset={isRSSO} />
                               <ScoreChips act={act} sub={sub} settings={ratingSettings} />
                             </span>
                           </td>
 
-                          {/* Deadline */}
-                          <td className="px-3 py-3 whitespace-nowrap">
-                            {(() => {
-                              const due = dueFor(act, sub);
-                              return due.own ? (
-                                <span
-                                  className="text-xs font-mono text-ink"
-                                  title={`${office}'s own due dates · regional: ${fmtDateRange(act.start_date, act.deadline)}`}
-                                >
-                                  {fmtDateRange(due.start, due.end)}
-                                  <span className="block text-[10px] text-sky-700">Province date</span>
-                                </span>
-                              ) : (
-                                <span className="text-xs font-mono text-ink-400">{fmtDateRange(act.start_date, act.deadline)}</span>
-                              );
-                            })()}
+                          {/* Due: the province's own dates if RSSO set them */}
+                          <td className={`${tdCls} whitespace-nowrap`}>
+                            <span
+                              className={`font-mono text-xs ${due.own ? "text-ink" : "text-ink-700"}`}
+                              title={due.own ? `${office}'s own due dates · regional: ${fmtDateRange(act.start_date, act.deadline)}` : undefined}
+                            >
+                              {due.own ? fmtDateRange(due.start, due.end) : fmtDateRange(act.start_date, act.deadline)}
+                            </span>
+                            {due.own && <span className="mt-0.5 block text-[11px] text-sky-700">Province date</span>}
                             {sub?.extension_date && (
-                              <span className="block mt-0.5 text-[10px] font-mono text-purple-700" title="Approved extension">
+                              <span className="mt-0.5 block text-[11px] text-violet-700" title="Approved extension">
                                 Extended to {fmtDateRange(null, String(sub.extension_date).slice(0, 10))}
                               </span>
                             )}
                           </td>
 
-                          {/* Actual Submission */}
-                          <td className="px-3 py-3 whitespace-nowrap">
-                            {(() => {
-                              const state = deliverableState(dueFor(act, sub).end ?? act.deadline, sub?.actual_submission, today);
-                              if (sub?.actual_submission) {
-                                return (
-                                  <span className={`text-xs font-mono font-medium ${state === "late" ? "text-orange-700" : "text-ink"}`}>
-                                    {fmtDateRange(sub.actual_start, sub.actual_submission)}
+                          {/* Submitted: actual dates and status */}
+                          <td className={`${tdCls} whitespace-nowrap`}>
+                            {sub?.actual_submission ? (
+                              <span className="flex flex-col items-start gap-1">
+                                <span className="font-mono text-xs text-ink">{fmtDateRange(sub.actual_start, sub.actual_submission)}</span>
+                                <StatusPill state={state} />
+                              </span>
+                            ) : (
+                              <StatusPill state={state} />
+                            )}
+                          </td>
+
+                          {/* Remarks: PSO and RSSO, stacked */}
+                          <td className={`${tdCls} max-w-[240px] text-xs`}>
+                            {!sub?.pso_remarks && !sub?.rsso_remarks ? (
+                              <span className="text-ink-400/50">—</span>
+                            ) : (
+                              <span className="flex flex-col gap-1">
+                                {sub?.pso_remarks && (
+                                  <span className="line-clamp-2 text-ink-700" title={sub.pso_remarks}>
+                                    <span className="text-ink-400">PSO · </span>
+                                    {sub.pso_remarks}
                                   </span>
-                                );
-                              }
-                              return (
-                                <span className={`text-xs ${state === "overdue" ? "text-red-600 font-medium" : state === "due_soon" ? "text-amber-700" : "text-ink-400/60"}`}>
-                                  {DELIVERABLE_LABEL[state]}
-                                </span>
-                              );
-                            })()}
+                                )}
+                                {sub?.rsso_remarks && (
+                                  <span className="line-clamp-2 text-ink-700" title={sub.rsso_remarks}>
+                                    <span className="text-ink-400">RSSO · </span>
+                                    {sub.rsso_remarks}
+                                  </span>
+                                )}
+                              </span>
+                            )}
                           </td>
 
-                          {/* RSSO Remarks */}
-                          <td className="px-3 py-3 max-w-[160px]">
-                            <span className="text-xs text-ink-400 line-clamp-2 leading-relaxed">
-                              {sub?.rsso_remarks || <span className="text-ink-400/30">—</span>}
-                            </span>
-                          </td>
+                          {/* Response rate */}
+                          {showRate && (
+                            <td className={`${tdCls} whitespace-nowrap text-right`}>
+                              {act.response_rate_fillable && workloadOn
+                                ? (() => {
+                                    const rate = workloadRate(workload, office, periodOf(act));
+                                    return rate != null
+                                      ? <span className="font-mono text-xs text-ink" title="From the Workload section">{rate}%</span>
+                                      : <span className="text-xs text-ink-400/50">—</span>;
+                                  })()
+                                : act.response_rate_fillable
+                                ? sub?.response_rate != null
+                                  ? <span className="font-mono text-xs text-ink">{sub.response_rate}%</span>
+                                  : <span className="text-xs text-ink-400/50">—</span>
+                                : <span className="text-xs text-ink-400/30" title="Not asked for this deliverable">·</span>}
+                            </td>
+                          )}
 
-                          {/* PSO Remarks */}
-                          <td className="px-3 py-3 max-w-[160px]">
-                            <span className="text-xs text-ink-400 line-clamp-2 leading-relaxed">
-                              {sub?.pso_remarks || <span className="text-ink-400/30">—</span>}
-                            </span>
-                          </td>
-
-                          {/* Response Rate */}
-                          <td className="px-3 py-3 whitespace-nowrap">
-                            {act.response_rate_fillable && workloadOn
-                              ? (() => {
-                                  const rate = workloadRate(workload, office, periodOf(act));
-                                  return rate != null
-                                    ? <span className="text-xs font-mono text-ink" title="From the Workload section">{rate}%</span>
-                                    : <span className="text-xs text-ink-400/40 italic">—</span>;
-                                })()
-                              : act.response_rate_fillable
-                              ? sub?.response_rate != null
-                                ? <span className="text-xs font-mono text-ink">{sub.response_rate}%</span>
-                                : <span className="text-xs text-ink-400/40 italic">—</span>
-                              : <span className="text-[10px] text-ink-400/30 font-mono">N/A</span>}
-                          </td>
-
-                          {/* Ratings: RSSO always, PSO once released. Empty until the criteria are added. */}
+                          {/* Field Awards points: RSSO always, PSO once released */}
                           {showRatings && (
                             <>
                               {(["timeliness", "quality"] as const).map((kind) => (
-                                <td key={kind} className="px-3 py-3 text-center">
+                                <td key={kind} className={`${tdCls} text-center`}>
                                   <FaPointsCell
                                     score={faScores?.activities[act.id]?.[office]}
                                     kind={kind}
@@ -1067,22 +1053,24 @@ export default function ProvinceTab({
                                 </td>
                               ))}
                               {showIpcr && (
-                                <td className="px-3 py-3">
+                                <td className={tdCls}>
                                   <PendingRating applies={act.rate_ipcr} label="IPCR" monitoringOnly={act.monitoring_only} />
                                 </td>
                               )}
                             </>
                           )}
 
-                          {/* Action - Edit only */}
-                          <td className="px-3 py-3">
+                          {/* Edit */}
+                          <td className={`${tdCls} text-right`}>
                             <button
+                              type="button"
                               onClick={() => setEditingAct(act)}
                               disabled={locked}
-                              className="p-1.5 text-ink-400 hover:text-accent hover:bg-accent-50 rounded transition-colors disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-ink-400"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-400 transition-colors hover:bg-accent-50 hover:text-accent disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-ink-400 cursor-pointer disabled:cursor-not-allowed"
                               title={locked ? `${pap.year} is locked` : "Edit submission"}
+                              aria-label={`Edit ${act.output_deliverable}`}
                             >
-                              <Edit2 size={13} />
+                              <Edit2 size={14} />
                             </button>
                           </td>
                         </tr>
@@ -1096,9 +1084,19 @@ export default function ProvinceTab({
         </table>
       </div>
 
-      <p className="text-[11px] font-mono text-ink-400/60">
-        {displayed.length} activit{displayed.length === 1 ? "y" : "ies"} shown
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1 text-[11px] text-ink-400">
+        <span>
+          {displayed.length} deliverable{displayed.length === 1 ? "" : "s"}
+          {filtered ? " in this period" : ""}
+        </span>
+        {showRatings && (
+          <span className="max-w-2xl text-right">
+            Household points run from 5 (best) to 0; Establishment points are out of each part&apos;s maximum. Hover a
+            number for a summary or click it for the computation; &ldquo;…&rdquo; means not rated yet.
+            {showIpcr ? " IPCR ratings follow in a later release." : ""}
+          </span>
+        )}
+      </div>
 
       {editingAct && (
         <SubmissionEditModal

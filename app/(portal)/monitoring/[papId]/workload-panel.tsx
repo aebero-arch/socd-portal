@@ -46,7 +46,8 @@ export default function WorkloadPanel({
   locked: boolean;
   onSaved: (data: PapWorkload) => void;
 }) {
-  const [open, setOpen] = useState(true);
+  // Starts folded: the summary line shows the totals; open it to enter figures.
+  const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Draft>(() => draftFrom(data, office));
   const [savedJson, setSavedJson] = useState(() => JSON.stringify(draftFrom(data, office)));
   const status = useSaveStatus();
@@ -106,17 +107,18 @@ export default function WorkloadPanel({
   }
 
   return (
-    <section className="rounded-xl border border-border bg-surface">
+    <section className="rounded-lg border border-border bg-surface">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="w-full flex items-center justify-between gap-3 px-4 py-3 cursor-pointer"
+        className="w-full flex items-center justify-between gap-3 rounded-lg px-4 py-2.5 hover:bg-ink-50/40 transition-colors cursor-pointer"
       >
         <span className="flex items-center gap-2 text-sm font-medium text-ink">
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          {open ? <ChevronDown size={14} className="text-ink-400" /> : <ChevronRight size={14} className="text-ink-400" />}
           <Users size={14} className="text-ink-400" />
-          Workload · {office}
+          Workload
+          <span className="font-normal text-ink-400">· {office}</span>
         </span>
         <span className="text-xs font-mono text-ink-400">
           {totalW > 0 ? `${totalR} of ${totalW} ${label} · ${Math.round((totalR / totalW) * 1000) / 10}%` : `No figures yet`}
