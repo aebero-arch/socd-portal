@@ -1,5 +1,7 @@
 "use client";
 
+import DateInput from "@/components/date-input";
+import { fmtDateTime } from "@/lib/types";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { Lock, Plus, Save, Trash2, Check, AlertCircle } from "lucide-react";
@@ -502,7 +504,7 @@ export default function RatingSettingsClient({
           <span>
             {info.year} is locked
             {info.locked_by_name ? ` by ${info.locked_by_name}` : ""}
-            {info.locked_at ? ` on ${new Date(info.locked_at + "Z").toLocaleDateString("en-PH")}` : ""}, so these settings
+            {info.locked_at ? ` on ${fmtDateTime(info.locked_at)}` : ""}, so these settings
             can&apos;t change. RSSO or SuperAdmin can unlock it on PAP Monitoring.
           </span>
         </div>
@@ -540,8 +542,7 @@ export default function RatingSettingsClient({
               </div>
             ))}
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <input
-                type="date"
+              <DateInput
                 aria-label="Holiday date"
                 className={inputCls}
                 value={newHoliday.date}

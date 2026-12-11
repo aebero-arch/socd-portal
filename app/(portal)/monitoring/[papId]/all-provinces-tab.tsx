@@ -2,7 +2,7 @@
 
 import { Fragment } from "react";
 import { DELIVERABLE_LABEL, deliverableState, todayInManila } from "@/lib/deliverable";
-import { PSO_OFFICES, dueFor } from "@/lib/types";
+import { PSO_OFFICES, dueFor, fmtDate } from "@/lib/types";
 import type { FocalAssignment, PapActivity, PapSubmission } from "@/lib/types";
 import { MinusCircle } from "lucide-react";
 import { CategoryRow, PeriodRow, StatusPill, tdCls, thCls } from "./monitoring-ui";
@@ -173,11 +173,6 @@ interface Props {
   onSelectProvince: (office: string) => void;
 }
 
-function fmtDate(iso: string | null) {
-  if (!iso) return null;
-  const [y, m, d] = iso.split("-");
-  return `${m}/${d}/${y}`;
-}
 
 function StatusCell({
   deadline,
@@ -276,7 +271,7 @@ export default function AllProvincesTab({ activities, submissions, focal, office
                         <span className="line-clamp-2 leading-snug text-ink">{act.output_deliverable}</span>
                       </td>
                       <td className={`${tdCls} whitespace-nowrap`}>
-                        <span className="font-mono text-xs text-ink-700">{fmtDate(act.deadline)}</span>
+                        <span className="text-xs tabular-nums text-ink-700">{fmtDate(act.deadline)}</span>
                       </td>
                       {offices.map((office) => {
                         const sub = subMap.get(`${act.id}__${office}`);

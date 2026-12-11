@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ChevronRight, FileBarChart, Search } from "lucide-react";
-import { PAP_SERVICES, REGIONAL_FOCAL, papCoverage, provinceOf } from "@/lib/types";
+import { PAP_SERVICES, REGIONAL_FOCAL, fmtDate, papCoverage, provinceOf } from "@/lib/types";
 import type { FocalAssignment, Pap } from "@/lib/types";
 
 interface Props {
@@ -30,9 +30,6 @@ function serviceTitle(s: string) {
   return s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function fmtDate(iso: string) {
-  return new Date(iso).toLocaleDateString("en-PH", { year: "numeric", month: "short", day: "numeric" });
-}
 
 // Services in their official order, then any PAPs without a service at the end.
 function groupByService(paps: Pap[]): { service: string; paps: Pap[] }[] {
@@ -173,7 +170,7 @@ export default function PapListClient({ paps, year, focal, userOffice }: Props) 
                 <li key={pap.id}>
                   <Link
                     href={`/monitoring/${pap.id}`}
-                    title={`Added ${fmtDate(pap.created_at)}`}
+                    title={`Added ${fmtDate(pap.created_at.slice(0, 10))}`}
                     className="group grid grid-cols-1 gap-2 px-4 py-3.5 transition-colors hover:bg-ink-50/60 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_auto] sm:items-center sm:gap-6"
                   >
                     <span className="text-sm font-medium leading-snug text-ink group-hover:text-accent-600">{pap.name}</span>

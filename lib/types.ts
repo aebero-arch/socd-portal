@@ -327,15 +327,74 @@ export const REGIONAL_FOCAL = "Regional";
 /** Offices whose staff can be a regional focal person. */
 export const REGIONAL_STAFF_OFFICES: readonly string[] = ["ORD", "CRASD", "SOCD", "RSSO"];
 
-/** "3/3/2026" for one day, "3/1/2026 – 3/3/2026" for a range; "—" when unset. */
-export function fmtDateRange(start: string | null | undefined, end: string | null | undefined): string {
-  const one = (iso: string) => {
-    const [y, m, d] = iso.slice(0, 10).split("-");
-    return `${m}/${d}/${y}`;
-  };
+// ── Dates ─────────────────────────────────────────────────────────────────────
+// Day first, month as a word, so a date can't be misread as MM/DD or DD/MM:
+// "4 Nov 2026" in tables and lists, "4 November 2026" in dialogs. Formatted by hand,
+// not with the browser's locale, so the server and every computer show the same text.
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS_LONG = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export type DateStyle = "short" | "long";
+
+function dateParts(iso: string): { y: number; m: number; d: number } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!match) return null;
+  const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  return m >= 1 && m <= 12 ? { y, m, d } : null;
+}
+const monthName = (m: number, style: DateStyle) => (style === "long" ? MONTHS_LONG : MONTHS_SHORT)[m - 1];
+
+/** "4 Nov 2026" (short) or "4 November 2026" (long) from YYYY-MM-DD; "—" when unset. */
+export function fmtDate(iso: string | null | undefined, style: DateStyle = "short"): string {
+  const p = iso ? dateParts(String(iso)) : null;
+  if (!p) return iso ? String(iso) : "—";
+  return `${p.d} ${monthName(p.m, style)} ${p.y}`;
+}
+
+/** "Thursday, 4 November 2026": echoes what was picked in a date box. */
+export function fmtDateWithDay(iso: string | null | undefined): string {
+  const p = iso ? dateParts(String(iso)) : null;
+  if (!p) return "";
+  const day = WEEKDAYS[new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()];
+  return `${day}, ${p.d} ${monthName(p.m, "long")} ${p.y}`;
+}
+
+/**
+ * One date, or a range written once: "9–11 Dec 2026", "28 Nov – 2 Dec 2026",
+ * "30 Dec 2026 – 2 Jan 2027"; "—" when unset.
+ */
+export function fmtDateRange(
+  start: string | null | undefined,
+  end: string | null | undefined,
+  style: DateStyle = "short",
+): string {
   if (!end && !start) return "—";
-  if (!start || !end || start.slice(0, 10) === end.slice(0, 10)) return one((end || start)!);
-  return `${one(start)} – ${one(end)}`;
+  if (!start || !end || start.slice(0, 10) === end.slice(0, 10)) return fmtDate((end || start)!, style);
+  const a = dateParts(String(start));
+  const b = dateParts(String(end));
+  if (!a || !b) return `${fmtDate(start, style)} – ${fmtDate(end, style)}`;
+  if (a.y === b.y && a.m === b.m) return `${a.d}–${b.d} ${monthName(b.m, style)} ${b.y}`;
+  if (a.y === b.y) return `${a.d} ${monthName(a.m, style)} – ${b.d} ${monthName(b.m, style)} ${b.y}`;
+  return `${fmtDate(start, style)} – ${fmtDate(end, style)}`;
+}
+
+/**
+ * A moment from the API (UTC, often without a zone) in Manila time:
+ * "4 Nov 2026, 3:05 PM".
+ */
+export function fmtDateTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const utc = /[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value.replace(" ", "T")}Z`;
+  const t = new Date(utc);
+  if (Number.isNaN(t.getTime())) return value;
+  // Manila is UTC+8 all year (no daylight saving).
+  const m = new Date(t.getTime() + 8 * 3600 * 1000);
+  const h = m.getUTCHours();
+  const mm = String(m.getUTCMinutes()).padStart(2, "0");
+  return `${m.getUTCDate()} ${MONTHS_SHORT[m.getUTCMonth()]} ${m.getUTCFullYear()}, ${h % 12 || 12}:${mm} ${h < 12 ? "AM" : "PM"}`;
 }
 
 /** Office of a focal assignment (a province, or REGIONAL_FOCAL). */

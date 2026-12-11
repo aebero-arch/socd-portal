@@ -1,4 +1,5 @@
 import { ExternalLink, Pin } from "lucide-react";
+import { fmtDateTime } from "@/lib/types";
 import type { Announcement } from "@/lib/types";
 import { safeHref } from "@/lib/safe-url";
 
@@ -7,15 +8,9 @@ function asUtc(value: string) {
   return /[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value}Z`;
 }
 
+/** "4 Nov 2026, 3:05 PM" in Manila time (the API's times are UTC). */
 export function formatPosted(value: string) {
-  return new Date(asUtc(value)).toLocaleString("en-PH", {
-    timeZone: "Asia/Manila",
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+  return fmtDateTime(value);
 }
 
 function wasEdited(a: Announcement) {

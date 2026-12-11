@@ -3,18 +3,15 @@
 import { useState } from "react";
 import { History, Loader2 } from "lucide-react";
 import { Dialog } from "@/components/dialog";
+import { fmtDate, fmtDateTime } from "@/lib/types";
 import { getPapChanges } from "@/lib/monitoring-actions";
 import type { PapChange } from "@/lib/monitoring-actions";
 
-const when = (iso: string) =>
-  new Date(iso).toLocaleString("en-PH", {
-    timeZone: "Asia/Manila",
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+/** "4 Nov 2026, 3:05 PM" in Manila time. */
+const when = (iso: string) => fmtDateTime(iso);
+
+/** A logged value; dates (YYYY-MM-DD) in the same day-first format as the rest of the portal. */
+const shown = (v: string | null) => (v == null ? "blank" : /^\d{4}-\d{2}-\d{2}$/.test(v) ? fmtDate(v) : v);
 
 /**
  * "History" button for a province tab: who changed what, from what to what, and
@@ -73,7 +70,7 @@ export default function ChangeHistoryButton({ papId, office }: { papId: string; 
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.id} className="border-b border-border/50 last:border-0 align-top">
-                      <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs text-ink-400">{when(r.at)}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap text-xs tabular-nums text-ink-400">{when(r.at)}</td>
                       <td className="py-2 px-3 text-ink-700">{r.actor_name ?? "—"}</td>
                       <td className="py-2 px-3">
                         <span className="block text-ink">{r.field}</span>
@@ -83,9 +80,9 @@ export default function ChangeHistoryButton({ papId, office }: { papId: string; 
                         )}
                       </td>
                       <td className="py-2 pl-3 text-xs">
-                        <span className="text-ink-400 line-through decoration-ink-400/40">{r.old_value ?? "blank"}</span>
+                        <span className="text-ink-400 line-through decoration-ink-400/40">{shown(r.old_value)}</span>
                         <span className="mx-1.5 text-ink-400">→</span>
-                        <span className="text-ink font-medium">{r.new_value ?? "blank"}</span>
+                        <span className="text-ink font-medium">{shown(r.new_value)}</span>
                       </td>
                     </tr>
                   ))}

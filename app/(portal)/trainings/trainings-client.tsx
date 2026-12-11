@@ -1,5 +1,7 @@
 "use client";
 
+import DateInput from "@/components/date-input";
+import { fmtDateRange } from "@/lib/types";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -57,18 +59,9 @@ function parts(iso: string) {
   return { y, m, d };
 }
 
-function formatDate(iso: string) {
-  const { y, m, d } = parts(iso);
-  return `${MONTHS[m - 1]} ${d}, ${y}`;
-}
-
+/** "9–11 Dec 2026": the shared day-first format. */
 function formatRange(start: string, end: string | null) {
-  if (!end || end.slice(0, 10) === start.slice(0, 10)) return formatDate(start);
-  const a = parts(start);
-  const b = parts(end);
-  if (a.y === b.y && a.m === b.m) return `${MONTHS[a.m - 1]} ${a.d}–${b.d}, ${a.y}`;
-  if (a.y === b.y) return `${MONTHS[a.m - 1]} ${a.d} – ${MONTHS[b.m - 1]} ${b.d}, ${a.y}`;
-  return `${formatDate(start)} – ${formatDate(end)}`;
+  return fmtDateRange(start, end);
 }
 
 function lastDay(t: Training) {
@@ -407,11 +400,11 @@ function TrainingForm({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className={labelClass} htmlFor="tr-start">Start date</label>
-          <input id="tr-start" type="date" name="training_date" required defaultValue={existing?.training_date?.slice(0, 10) ?? ""} className={inputClass} />
+          <DateInput id="tr-start"  name="training_date" required defaultValue={existing?.training_date?.slice(0, 10) ?? ""} className={inputClass} />
         </div>
         <div>
           <label className={labelClass} htmlFor="tr-end">End date</label>
-          <input id="tr-end" type="date" name="end_date" defaultValue={existing?.end_date?.slice(0, 10) ?? ""} className={inputClass} />
+          <DateInput id="tr-end"  name="end_date" defaultValue={existing?.end_date?.slice(0, 10) ?? ""} className={inputClass} />
         </div>
       </div>
 

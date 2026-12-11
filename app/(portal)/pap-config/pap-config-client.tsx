@@ -1,5 +1,6 @@
 "use client";
 
+import DateInput from "@/components/date-input";
 import { useEffect, useMemo, useState, useRef } from "react";
 import * as XLSX from "xlsx";
 import {
@@ -10,7 +11,7 @@ import {
   ChevronsDownUp, ChevronsUpDown,
 } from "lucide-react";
 import type { Pap, PortalRole, ActivityType, PapActivity, FocalAssignment, StaffOption, RatingType } from "@/lib/types";
-import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, matchFaOutput, matchEstOutput, ratingTypeProblem, fmtDateRange, REGIONAL_FOCAL, papCoverage } from "@/lib/types";
+import { PSO_OFFICES, PAP_SERVICES, FA_CATEGORIES, matchFaCategory, matchFaOutput, matchEstOutput, ratingTypeProblem, fmtDate, fmtDateRange, REGIONAL_FOCAL, papCoverage } from "@/lib/types";
 import CoveragePicker from "@/components/coverage-picker";
 import ConfirmDeleteDialog from "@/components/confirm-delete";
 import type { SurveyDomain } from "@/lib/types";
@@ -183,11 +184,6 @@ const QUARTERS = [
   { id: "Q4", label: "Fourth Quarter (Q4)" },
 ];
 
-function fmtDate(iso: string | null) {
-  if (!iso) return "—";
-  const [y, m, d] = iso.split("-");
-  return `${m}/${d}/${y}`;
-}
 
 function getActivityMonth(act: PapActivity): string {
   if (act.month && act.month.trim()) {
@@ -254,8 +250,7 @@ function DueDates({
         </label>
         <div className="relative">
           <Calendar size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400 pointer-events-none" />
-          <input
-            type="date"
+          <DateInput
             value={start}
             max={end || undefined}
             onChange={(e) => onStart(e.target.value)}
@@ -271,8 +266,7 @@ function DueDates({
         </label>
         <div className="relative">
           <Calendar size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400 pointer-events-none" />
-          <input
-            type="date"
+          <DateInput
             value={end}
             min={start || undefined}
             onChange={(e) => {

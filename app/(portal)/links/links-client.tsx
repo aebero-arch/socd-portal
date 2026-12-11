@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtDate } from "@/lib/types";
 import { useState } from "react";
 import { Plus, Edit2, Trash2, Search, ExternalLink, Globe, FileText, Database, Link2 } from "lucide-react";
 import type { PortalRole } from "@/lib/types";
@@ -191,10 +192,7 @@ export default function LinksClient({ initialLinks, userRole }: LinksClientProps
                   {link.url.replace(/^https?:\/\/(www\.)?/, "")}
                 </span>
                 <span>
-                  {new Date(link.created_at).toLocaleDateString(undefined, {
-                    month: "short",
-                    year: "numeric",
-                  })}
+                  {fmtDate(link.created_at.slice(0, 10))}
                 </span>
               </div>
             </div>

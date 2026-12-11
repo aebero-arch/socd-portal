@@ -1,5 +1,7 @@
 "use client";
 
+import DateInput from "@/components/date-input";
+import { fmtDate } from "@/lib/types";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -452,10 +454,10 @@ export default function LeaveClient({ staffList, leaves, currentUser }: LeaveCli
                         <td className="px-5 py-4">{getLeaveTypeBadge(l.leave_type)}</td>
                         <td className="px-5 py-4">
                           <div className="font-semibold">
-                            {new Date(l.start_date).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
+                            {fmtDate(l.start_date)}
                           </div>
                           <div className="text-[10px] text-ink-400">
-                            to {new Date(l.end_date).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
+                            to {fmtDate(l.end_date)}
                           </div>
                         </td>
                         <td className="px-5 py-4 max-w-xs truncate" title={l.notes || ""}>
@@ -608,11 +610,11 @@ function LeaveForm({
       <div className="grid grid-cols-2 gap-4">
         <div>
           <label className={labelCls} htmlFor="lv-start">Start date</label>
-          <input id="lv-start" type="date" name="start_date" required defaultValue={today} className={fieldCls} />
+          <DateInput id="lv-start"  name="start_date" required defaultValue={today} className={fieldCls} />
         </div>
         <div>
           <label className={labelCls} htmlFor="lv-end">End date</label>
-          <input id="lv-end" type="date" name="end_date" required defaultValue={today} className={fieldCls} />
+          <DateInput id="lv-end"  name="end_date" required defaultValue={today} className={fieldCls} />
         </div>
       </div>
 

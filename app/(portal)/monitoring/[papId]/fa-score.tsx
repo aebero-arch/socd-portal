@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { BookOpen, Check, X } from "lucide-react";
 import { Dialog } from "@/components/dialog";
-import { fmtDateRange, fmtNum, periodLabel } from "@/lib/types";
+import { fmtDate, fmtNum, periodLabel } from "@/lib/types";
 import type { FaActivityScore, FaQuality, FaRound, FaTimeliness, PapActivity, PapFaScores } from "@/lib/types";
 
-const date = (iso: string | null | undefined) => (iso ? fmtDateRange(null, iso) : "—");
+const date = (iso: string | null | undefined) => (iso ? fmtDate(iso, "long") : "—");
 
 /** "4 points" (Household, out of 5) or "25 of 30 points" (Establishment). */
 function pts(points: number | null | undefined, max?: number) {

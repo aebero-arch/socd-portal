@@ -1,5 +1,6 @@
 "use client";
 
+import DateInput from "@/components/date-input";
 import { useState, useTransition, useCallback, Fragment } from "react";
 import { deliverableState, todayInManila } from "@/lib/deliverable";
 import { RefreshCw, Edit2, Calculator, Lock } from "lucide-react";
@@ -333,12 +334,14 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
         {/* Due dates context: the province's own dates if RSSO set them, else the deliverable's */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-ink-50/40 border border-border rounded-md px-3 py-2 text-xs">
           <span className="font-mono text-ink-400 uppercase tracking-wider text-[10px] shrink-0">Due</span>
-          <span className="font-mono text-ink font-semibold">
-            {initialDueEnd ? fmtDateRange(initialDueStart || null, initialDueEnd) : fmtDateRange(activity.start_date, activity.deadline)}
+          <span className="text-ink font-semibold">
+            {initialDueEnd
+              ? fmtDateRange(initialDueStart || null, initialDueEnd, "long")
+              : fmtDateRange(activity.start_date, activity.deadline, "long")}
           </span>
           {initialDueEnd && (
             <span className="text-[11px] text-ink-400">
-              {office}&apos;s own dates · regional: {fmtDateRange(activity.start_date, activity.deadline)}
+              {office}&apos;s own dates · regional: {fmtDateRange(activity.start_date, activity.deadline, "long")}
             </span>
           )}
         </div>
@@ -349,12 +352,11 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className={labelCls}>{office} due start</label>
-                <input type="date" value={dueStart} onChange={(e) => setDueStart(e.target.value)} className={inputCls} />
+                <DateInput value={dueStart} onChange={(e) => setDueStart(e.target.value)} className={inputCls} />
               </div>
               <div>
                 <label className={labelCls}>{office} due end</label>
-                <input
-                  type="date"
+                <DateInput
                   value={dueEnd}
                   onChange={(e) => {
                     const end = e.target.value;
@@ -367,7 +369,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
             </div>
             <p className="mt-1 text-[11px] text-ink-400">
               Only when {office}&apos;s due dates differ from the deliverable&apos;s. Leave both empty to use{" "}
-              {fmtDateRange(activity.start_date, activity.deadline)}. Ratings and overdue alerts use these dates.
+              {fmtDateRange(activity.start_date, activity.deadline, "long")}. Ratings and overdue alerts use these dates.
               {(dueStart || dueEnd) && (
                 <>
                   {" "}
@@ -395,8 +397,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className={labelCls}>Actual start date</label>
-            <input
-              type="date"
+            <DateInput
               value={actualStart}
               disabled={!canEditActualDates}
               onChange={(e) => setActualStart(e.target.value)}
@@ -405,8 +406,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
           </div>
           <div>
             <label className={labelCls}>Actual end date (submitted)</label>
-            <input
-              type="date"
+            <DateInput
               value={actualSubmission}
               disabled={!canEditActualDates}
               onChange={(e) => {
@@ -624,8 +624,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
 
             <div>
               <label className={labelCls}>Approved extension (new due date)</label>
-              <input
-                type="date"
+              <DateInput
                 value={extension}
                 min={effectiveDeadline || undefined}
                 disabled={!canExtension}
@@ -973,7 +972,7 @@ export default function ProvinceTab({
                           {/* Due: the province's own dates if RSSO set them */}
                           <td className={`${tdCls} whitespace-nowrap`}>
                             <span
-                              className={`font-mono text-xs ${due.own ? "text-ink" : "text-ink-700"}`}
+                              className={`text-xs tabular-nums ${due.own ? "text-ink" : "text-ink-700"}`}
                               title={due.own ? `${office}'s own due dates · regional: ${fmtDateRange(act.start_date, act.deadline)}` : undefined}
                             >
                               {due.own ? fmtDateRange(due.start, due.end) : fmtDateRange(act.start_date, act.deadline)}
@@ -990,7 +989,7 @@ export default function ProvinceTab({
                           <td className={`${tdCls} whitespace-nowrap`}>
                             {sub?.actual_submission ? (
                               <span className="flex flex-col items-start gap-1">
-                                <span className="font-mono text-xs text-ink">{fmtDateRange(sub.actual_start, sub.actual_submission)}</span>
+                                <span className="text-xs tabular-nums text-ink">{fmtDateRange(sub.actual_start, sub.actual_submission)}</span>
                                 <StatusPill state={state} />
                               </span>
                             ) : (
