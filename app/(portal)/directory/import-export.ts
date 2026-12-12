@@ -36,7 +36,10 @@ export type ImportRow = {
   line: number;
   name: string;
   role: string;
+  /** A portal office, or null when the file's office isn't one. */
   office: string | null;
+  /** The office as written in the file. */
+  office_text: string;
   email: string;
   local_ext: string;
 };
@@ -67,12 +70,45 @@ export function readImportRows(rows: string[][]): ImportRow[] | string {
       name: cell(nameIdx),
       role: cell(roleIdx),
       office: offices.find((o) => o.toLowerCase() === rawOffice) ?? null,
+      office_text: cell(officeIdx),
       email: cell(emailIdx),
       local_ext: cell(phoneIdx),
     });
   });
   if (out.length === 0) return "No valid personnel rows found to import.";
   return out;
+}
+
+/** An import row after checking: `problem` says why it will be skipped, or is null. */
+export type CheckedRow = ImportRow & { problem: string | null };
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Checks each row before anything is saved: required fields, a known office, a
+ * usable email, and no email already in the directory or earlier in the file.
+ */
+export function checkImportRows(rows: ImportRow[], existingEmails: Iterable<string | null | undefined>): CheckedRow[] {
+  const known = new Set<string>();
+  for (const e of existingEmails) if (e) known.add(e.trim().toLowerCase());
+  const seen = new Map<string, number>();
+  return rows.map((row) => {
+    const missing = [
+      !row.name && "Name",
+      !row.role && "Position",
+      !row.office_text && "Office",
+      !row.email && "Email",
+    ].filter(Boolean);
+    const email = row.email.toLowerCase();
+    let problem: string | null = null;
+    if (missing.length > 0) problem = `Missing ${missing.join(", ")}`;
+    else if (!row.office) problem = `"${row.office_text}" is not a portal office`;
+    else if (!EMAIL.test(row.email)) problem = "Email address doesn't look right";
+    else if (known.has(email)) problem = "Already in the directory";
+    else if (seen.has(email)) problem = `Same email as row ${seen.get(email)}`;
+    if (email && !seen.has(email)) seen.set(email, row.line);
+    return { ...row, problem };
+  });
 }
 
 /** One imported row as the staff dialog's form fields. */

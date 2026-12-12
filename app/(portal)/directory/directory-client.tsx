@@ -10,8 +10,8 @@ import ProfileInformation from "@/components/profile/profile-information";
 import type { PersonSummary, Profile } from "@/lib/profile";
 import { OFFICES, type PortalRole } from "@/lib/types";
 import { loadPersonProfile } from "./profile-actions";
-import { addStaff } from "./actions";
-import { exportPeople, importRowForm, parseImportedData, readImportRows } from "./import-export";
+import { checkImportRows, exportPeople, parseImportedData, readImportRows, type CheckedRow } from "./import-export";
+import ImportDialog from "./import-dialog";
 import StaffModal from "./staff-modal";
 import ManageBar, { AccountTag } from "./manage-bar";
 import ListView from "./list-view";
@@ -31,10 +31,11 @@ export type DirectoryViewer = {
   isHead: boolean;
 };
 
-/** The list import: idle → running(current, total) → done(added, errors) | failed(message). */
+/** The list import: idle → reading → preview(rows) → done(added, errors) | failed(message). */
 type ImportState =
   | { step: "idle" }
-  | { step: "running"; current: number; total: number }
+  | { step: "reading" }
+  | { step: "preview"; fileName: string; rows: CheckedRow[] }
   | { step: "done"; added: number; errors: string[] }
   | { step: "failed"; message: string };
 
@@ -239,32 +240,15 @@ export default function DirectoryClient({
     }
   }
 
+  // Reads the file and opens the preview; nothing is saved until it is confirmed there.
   async function handleImport(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setImport({ step: "running", current: 0, total: 0 });
+    setImport({ step: "reading" });
     try {
       const rows = readImportRows(await parseImportedData(file));
-      if (typeof rows === "string") {
-        setImport({ step: "failed", message: rows });
-        return;
-      }
-      const total = rows.length;
-      let added = 0;
-      const errors: string[] = [];
-      for (let i = 0; i < rows.length; i++) {
-        const item = rows[i];
-        if (!item.name || !item.role || !item.office || !item.email) {
-          errors.push(`Row ${item.line} (${item.name || item.email || "Unknown"}): Missing required fields or invalid Office name.`);
-        } else {
-          const result = await addStaff(null, importRowForm(item));
-          if (result.success) added++;
-          else errors.push(`Row ${item.line} (${item.name}): ${result.error}`);
-        }
-        setImport({ step: "running", current: i + 1, total });
-      }
-      setImport({ step: "done", added, errors });
-      router.refresh();
+      if (typeof rows === "string") setImport({ step: "failed", message: rows });
+      else setImport({ step: "preview", fileName: file.name, rows: checkImportRows(rows, people.map((p) => p.email)) });
     } catch (err) {
       setImport({ step: "failed", message: err instanceof Error ? err.message : "An error occurred while reading the file." });
     } finally {
@@ -397,13 +381,13 @@ export default function DirectoryClient({
           <Download size={14} aria-hidden="true" /> Export
         </button>
         {isSuperAdmin && (
-          <label className={`${toolButton} ${importState.step === "running" ? "opacity-50 pointer-events-none" : ""}`}>
+          <label className={`${toolButton} ${importState.step === "reading" ? "opacity-50 pointer-events-none" : ""}`}>
             <Upload size={14} aria-hidden="true" /> Import list
             <input
               type="file"
               accept=".csv, .xlsx, .xls"
               onChange={handleImport}
-              disabled={importState.step === "running"}
+              disabled={importState.step === "reading"}
               className="sr-only"
             />
           </label>
@@ -420,11 +404,22 @@ export default function DirectoryClient({
         </div>
       </div>
 
-      {importState.step === "running" && (
+      {importState.step === "reading" && (
         <div className="mb-5 flex items-center gap-3 rounded-md border border-accent/20 bg-accent-50/40 p-3 text-sm" role="status">
           <Loader2 size={16} className="animate-spin text-accent" aria-hidden="true" />
-          Importing {importState.current} of {importState.total || "…"}
+          Reading the file…
         </div>
+      )}
+      {importState.step === "preview" && (
+        <ImportDialog
+          fileName={importState.fileName}
+          rows={importState.rows}
+          onClose={() => setImport({ step: "idle" })}
+          onDone={(added, errors) => {
+            setImport({ step: "done", added, errors });
+            router.refresh();
+          }}
+        />
       )}
       {(importState.step === "done" || importState.step === "failed") && (
         <div
