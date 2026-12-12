@@ -5,8 +5,8 @@ import { requireAccess } from "@/lib/access";
 import PageHeader from "@/components/page-header";
 import YearSelect from "@/components/year-select";
 import { getRatingSettings } from "@/lib/rating-settings-actions";
-import { FA_CATEGORIES, fmtNum, pickYear } from "@/lib/types";
-import type { CropsSettings, TimelinessScale } from "@/lib/types";
+import { EST_MULTI, FA_CATEGORIES, fmtNum, pickYear } from "@/lib/types";
+import type { CropsSettings, EstMultiFamily, MultiSettings, TimelinessScale } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -221,8 +221,9 @@ function Explained({ year, info }: { year: number; info: NonNullable<Awaited<Ret
       </Section>
 
       {info.settings.establishment?.crops && <CropsExplained crops={info.settings.establishment.crops} />}
+      {info.settings.establishment?.multi && <MultiExplained multi={info.settings.establishment.multi} />}
 
-      <Section n={6} title="Overall Field Awards rating (per province)">
+      <Section n={7} title="Overall Field Awards rating (per province)">
         <Formula>
           Overall % = Σ (category rating × category weight) ÷ Σ weights of the categories that have a rating
         </Formula>
@@ -244,12 +245,12 @@ function Explained({ year, info }: { year: number; info: NonNullable<Awaited<Ret
         </table>
       </Section>
 
-      <Section n={7} title="Focal persons">
+      <Section n={8} title="Focal persons">
         <Formula>Focal person % = average of the scores of the PAPs they handle in their province (equal weights, Household and Establishment)</Formula>
         <p>Only main provincial focal persons are rated, not alternates. Regional focal persons will have their own rating.</p>
       </Section>
 
-      <Section n={8} title="Review periods">
+      <Section n={9} title="Review periods">
         <p>
           <strong>Mid-year</strong> covers January to {MONTHS[cutoff - 1]}: monthly rounds up to {MONTHS[cutoff - 1]},
           quarterly rounds whose quarter ends by then, and one-time deliverables due by the end of {MONTHS[cutoff - 1]}.{" "}
@@ -266,15 +267,15 @@ function signed(d: number) {
   return `${d} day${d === 1 ? "" : "s"} late`;
 }
 
+/** Most points a rubric gives (Timeliness + Quantity + Quality). */
+function rubricTotal(r: CropsSettings) {
+  const ts = r.timeliness;
+  const qn = r.quantity_points;
+  return Math.max(...ts.bands.map((b) => b.points), ts.later_points) + Math.max(qn.all, qn.half, qn.less) + Math.max(...r.standard_points);
+}
+
 /** Establishment, crops rubric: how one deliverable, a PAP and the category are scored. */
 function CropsExplained({ crops }: { crops: CropsSettings }) {
-  const ts = crops.timeliness;
-  const tMax = Math.max(...ts.bands.map((b) => b.points), ts.later_points);
-  const qn = crops.quantity_points;
-  const qnMax = Math.max(qn.all, qn.half, qn.less);
-  const qlMax = Math.max(...crops.standard_points);
-  const total = tMax + qnMax + qlMax;
-  const lastDays = ts.bands[ts.bands.length - 1]?.max_days ?? 0;
   return (
     <Section n={5} title="Establishment: crops rubric (RCSS:C, CrPS:E, PPS:E, CPS:E, MPCSRS:E)">
       <p>
@@ -282,8 +283,72 @@ function CropsExplained({ crops }: { crops: CropsSettings }) {
         for Davao City separately.
       </p>
       <Formula>
-        Deliverable % = (Timeliness + Quantity + Quality) ÷ {fmtNum(total)} × 100
+        Deliverable % = (Timeliness + Quantity + Quality) ÷ {fmtNum(rubricTotal(crops))} × 100
       </Formula>
+      <RubricTables rubric={crops} />
+      <p>Standards: {crops.standards.join("; ")}. All count as met until RSSO unticks one; documents count as all.</p>
+      <Formula>PAP % = average of its rounds · Davao del Sur % = (Davao del Sur + Davao City) ÷ 2</Formula>
+      <Formula>
+        Establishment % = Σ (PAP % × Establishment weight) ÷ Σ weights of the included PAPs the province runs
+      </Formula>
+    </Section>
+  );
+}
+
+/** Establishment, LPS:E and LaPAD: outputs scored on a rubric, then weighted into a quarter's round. */
+function MultiExplained({ multi }: { multi: MultiSettings }) {
+  return (
+    <Section n={6} title="Establishment: LPS:E and LaPAD (outputs per quarter)">
+      <p>
+        Each deliverable is tagged with its output (e.g. LPS:E · EDRW). Each output is scored on the rubric below; the
+        outputs of one quarter make the round.
+      </p>
+      <Formula>Output % = (Timeliness + Quantity + Quality) ÷ {fmtNum(rubricTotal(multi))} × 100</Formula>
+      <Formula>Round % = Σ (output % × output weight) ÷ Σ weights of the outputs the round has</Formula>
+      <RubricTables rubric={multi} />
+      <div className="grid gap-4 sm:grid-cols-2">
+        {(Object.keys(EST_MULTI) as EstMultiFamily[]).map((fam) => {
+          const rows = multi.outputs[fam] ?? [];
+          return (
+            <table key={fam} className="text-sm">
+              <thead>
+                <tr>
+                  <th className={th}>{EST_MULTI[fam].name} output</th>
+                  <th className={th}>Weight</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((o) => (
+                  <tr key={o.code}>
+                    <td className={td}>{o.name}</td>
+                    <td className={`${td} font-mono`}>{fmtNum(o.weight)}%</td>
+                  </tr>
+                ))}
+                <tr>
+                  <td className={`${td} text-ink-400`}>Total</td>
+                  <td className={`${td} font-mono`}>{fmtNum(rows.reduce((t, o) => t + o.weight, 0))}%</td>
+                </tr>
+              </tbody>
+            </table>
+          );
+        })}
+      </div>
+      <p>
+        Weights that don&apos;t total 100 (LaPAD&apos;s 90 in the manual) are re-scaled, and an output with no
+        deliverable that quarter is left out. Standards: {multi.standards.join("; ")}. All count as met until RSSO
+        unticks one; documents count as all.
+      </p>
+      <Formula>PAP % = average of its quarter rounds · Davao del Sur % = (Davao del Sur + Davao City) ÷ 2</Formula>
+    </Section>
+  );
+}
+
+/** A rubric's three scales: timeliness by days, quantity by documents, quality by standards met. */
+function RubricTables({ rubric: crops }: { rubric: CropsSettings }) {
+  const ts = crops.timeliness;
+  const qn = crops.quantity_points;
+  const lastDays = ts.bands[ts.bands.length - 1]?.max_days ?? 0;
+  return (
       <div className="grid gap-4 sm:grid-cols-3">
         <table className="text-sm">
           <thead>
@@ -351,11 +416,5 @@ function CropsExplained({ crops }: { crops: CropsSettings }) {
           </tbody>
         </table>
       </div>
-      <p>Standards: {crops.standards.join("; ")}. All count as met until RSSO unticks one; documents count as all.</p>
-      <Formula>PAP % = average of its rounds · Davao del Sur % = (Davao del Sur + Davao City) ÷ 2</Formula>
-      <Formula>
-        Establishment % = Σ (PAP % × Establishment weight) ÷ Σ weights of the included PAPs the province runs
-      </Formula>
-    </Section>
   );
 }

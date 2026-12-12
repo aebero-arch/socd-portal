@@ -135,14 +135,64 @@ export const FA_OUTPUTS = [
   { id: "NR", label: "Narrative Report" },
   { id: "DF", label: "Data Files" },
 ] as const;
-/** An Establishment deliverable is tagged with its scoring family. */
-export const EST_OUTPUTS = [{ id: "CROPS", label: "Crops rubric" }] as const;
-export type FaOutput = (typeof FA_OUTPUTS)[number]["id"] | (typeof EST_OUTPUTS)[number]["id"];
+/**
+ * Multi-output Establishment families (LPS:E, LaPAD): each deliverable is one output,
+ * tagged "<family>:<output>"; a quarter's outputs make one round, weighted by output.
+ */
+export const EST_MULTI = {
+  LPS: {
+    name: "LPS:E",
+    outputs: [
+      { code: "DF", name: "Data Files" },
+      { code: "PSW", name: "PSW-E" },
+      { code: "EDRW", name: "EDRW" },
+      { code: "LPF", name: "Provincial LPFPAS" },
+      { code: "FMF", name: "FMF" },
+      { code: "NR", name: "Provincial Narrative Report" },
+      { code: "AUX", name: "Summary Report of Auxiliary Info" },
+    ],
+  },
+  LPD: {
+    name: "LaPAD",
+    outputs: [
+      { code: "DF", name: "Data Files" },
+      { code: "OT", name: "Output Tables" },
+      { code: "EDRW", name: "EDRW" },
+      { code: "FMF", name: "FMF" },
+    ],
+  },
+} as const;
+export type EstMultiFamily = keyof typeof EST_MULTI;
 
-/** "CROPS" from Crops / Crops rubric (any case); null if none matches. */
+/** An Establishment deliverable is tagged with its scoring family (and, for LPS:E / LaPAD, its output). */
+export const EST_OUTPUTS: { id: string; label: string; group: string; short: string }[] = [
+  { id: "CROPS", label: "Crops rubric", group: "Crops rubric", short: "Crops" },
+  ...(Object.entries(EST_MULTI) as [EstMultiFamily, (typeof EST_MULTI)[EstMultiFamily]][]).flatMap(([fam, info]) =>
+    info.outputs.map((o) => ({ id: `${fam}:${o.code}`, label: `${info.name} · ${o.name}`, group: info.name, short: `${info.name} ${o.code}` }))
+  ),
+];
+export type FaOutput = (typeof FA_OUTPUTS)[number]["id"] | string;
+
+/** "crops", "LPS" or "LPD" for an Establishment tag; null if untagged. */
+export function estFamily(tag: string | null | undefined): "crops" | EstMultiFamily | null {
+  if (tag === "CROPS") return "crops";
+  const fam = (tag ?? "").split(":")[0];
+  return (tag ?? "").includes(":") && fam in EST_MULTI ? (fam as EstMultiFamily) : null;
+}
+
+/** An Establishment tag from its code or name (Crops rubric, LPS:EDRW, LaPAD Output Tables…); null if none matches. */
 export function matchEstOutput(value: string | null | undefined): FaOutput | null {
-  const wanted = (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  const norm = (v: string) => v.trim().replace(/\s*·\s*/g, " ").replace(/\s+/g, " ").toLowerCase();
+  const wanted = norm(value ?? "");
+  if (!wanted) return null;
   if (wanted === "crops" || wanted === "crops rubric") return "CROPS";
+  for (const o of EST_OUTPUTS) {
+    if (o.id === "CROPS") continue;
+    const [fam, code] = o.id.split(":");
+    const info = EST_MULTI[fam as EstMultiFamily];
+    const name = info.outputs.find((x) => x.code === code)?.name ?? code;
+    if ([o.id, o.label, `${info.name} ${name}`, `${info.name} ${code}`].some((a) => norm(a) === wanted)) return o.id;
+  }
   return null;
 }
 
@@ -482,6 +532,8 @@ export type RatingSettings = {
   /** Field Awards Establishment, one scoring family at a time. */
   establishment: {
     crops: CropsSettings;
+    /** LPS:E and LaPAD share one rubric; output weights per family. */
+    multi: MultiSettings;
   };
   /** Who may edit each input besides SuperAdmin, who always may. */
   /** head: the head of a PSO office, for their own province, even where PSO is off. */
@@ -500,6 +552,11 @@ export type CropsSettings = {
   standards: string[];
   /** Points by number of standards met: index 0 = none … last = all. */
   standard_points: number[];
+};
+
+/** Multi-output rubric (LPS:E, LaPAD): the crops rubric's parts, plus output weights per family. */
+export type MultiSettings = CropsSettings & {
+  outputs: Record<EstMultiFamily, { code: string; name: string; weight: number }[]>;
 };
 
 export type PermissionKey =
@@ -596,8 +653,12 @@ export type FaActivityScore =
   | {
       timeliness: FaTimeliness;
       quality: FaQuality;
-      /** Establishment scoring family ("crops"); absent for Household. */
-      family?: "crops";
+      /** Establishment scoring family; absent for Household. */
+      family?: "crops" | "multi";
+      /** Multi-output family: which family and output this deliverable is. */
+      group?: EstMultiFamily;
+      output?: string;
+      output_name?: string;
       total?: number | null;
       max_total?: number;
       /** Establishment: the deliverable's score in % (it is its own round). */
@@ -611,7 +672,14 @@ export type FaEstRound = {
   pap_id: string;
   activity_id: string;
   period: string;
-  family: "crops";
+  family: "crops" | "multi";
+  /** Multi-output round: its outputs (weights re-scaled over the outputs it has). */
+  group?: EstMultiFamily;
+  activity_ids?: string[];
+  parts?: { activity_id: string; output: string; name: string; weight: number; score: number | null; unfinished: boolean }[];
+  weights_used?: number;
+  /** Outputs with a weight that have no deliverable this period (left out, weights re-scaled). */
+  missing?: string[];
   score: number | null;
   unfinished: boolean;
   status: "rated" | "pending" | "unfinished";

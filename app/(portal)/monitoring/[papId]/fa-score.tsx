@@ -56,7 +56,7 @@ export function FaPointsCell({
       score.status === "no_rules"
         ? `Rules for ${score.category} are not set up yet`
         : score.category === "Establishment"
-        ? "Choose this deliverable's scoring family (e.g. Crops rubric) in PAP Configuration to rate it"
+        ? "Choose this deliverable's scoring family (Crops rubric, or an LPS:E / LaPAD output) in PAP Configuration to rate it"
         : "Tag this deliverable as Narrative Report or Data Files to rate it";
     return (
       <span className="text-xs text-ink-400/40" title={title}>
@@ -130,7 +130,7 @@ export function FaBreakdownDialog({
   const score = scores.activities[activity.id]?.[office];
   const decimals = scores.settings.decimals;
   if (!score || "status" in score) return null;
-  if (score.family === "crops") {
+  if (score.family === "crops" || score.family === "multi") {
     return <CropsBreakdown activity={activity} office={office} score={score} scores={scores} year={year} onClose={onClose} />;
   }
   const { timeliness: t, quality: q } = score;
@@ -263,7 +263,8 @@ export function FaBreakdownDialog({
   );
 }
 
-/** The crops rubric computation for one Establishment deliverable in one province or domain. */
+/** The rubric computation for one Establishment deliverable in one province or domain: the crops
+ * rubric (the deliverable is its own round), or one LPS:E / LaPAD output and its quarter's round. */
 function CropsBreakdown({
   activity,
   office,
@@ -285,11 +286,17 @@ function CropsBreakdown({
   const st = q.standards;
   const pap = scores.est_paps?.[office] ?? null;
   const days = t.days;
+  const multi = score.family === "multi";
+  const round = multi
+    ? scores.est_rounds?.[office]?.find((r) => r.family === "multi" && r.activity_ids?.includes(activity.id))
+    : undefined;
   return (
     <Dialog title={`${activity.output_deliverable} · ${office}`} onClose={onClose} size="lg">
       <div className="space-y-5">
         <p className="text-xs text-ink-400">
-          Establishment · crops rubric: Timeliness + Quantity + Quality. This deliverable is its own round.
+          {multi
+            ? `Establishment · ${score.output_name ?? "output"}: Timeliness + Quantity + Quality, then weighted with the period's other outputs.`
+            : "Establishment · crops rubric: Timeliness + Quantity + Quality. This deliverable is its own round."}
         </p>
         <section>
           <h3 className="text-xs font-mono uppercase tracking-wider text-ink-400 mb-1">
@@ -348,11 +355,58 @@ function CropsBreakdown({
             <span className="text-ink-400">The deliverable is scored once it is submitted or overdue.</span>
           ) : (
             <>
-              Score = ({fmtNum(t.points)} + {fmtNum(qn?.points)} + {fmtNum(st?.points)}) ÷ {fmtNum(score.max_total)} × 100 ={" "}
+              {multi ? "Output score" : "Score"} = ({fmtNum(t.points)} + {fmtNum(qn?.points)} + {fmtNum(st?.points)}) ÷ {fmtNum(score.max_total)} × 100 ={" "}
               <span className="font-mono font-semibold">{fmtNum(score.score, decimals)}%</span>
             </>
           )}
         </section>
+
+        {round && round.parts && (
+          <section>
+            <h3 className="text-xs font-mono uppercase tracking-wider text-ink-400 mb-1">
+              Round: {periodLabel(round.period)} ({office})
+            </h3>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-[10px] font-mono uppercase tracking-wider text-ink-400 border-b border-border">
+                  <th className="py-1 font-medium">Output</th>
+                  <th className="py-1 font-medium text-right">Score</th>
+                  <th className="py-1 font-medium text-right">Weight</th>
+                  <th className="py-1 font-medium text-right">Score × weight</th>
+                </tr>
+              </thead>
+              <tbody>
+                {round.parts.map((p) => (
+                  <tr key={p.activity_id} className={`border-b border-border/50 ${p.activity_id === activity.id ? "bg-accent-50/40" : ""}`}>
+                    <td className="py-1">
+                      {p.name}
+                      {p.unfinished && <span className="ml-1 text-[11px] text-amber-700">(not scored yet: counts as 0)</span>}
+                    </td>
+                    <td className="py-1 text-right font-mono">{p.score == null ? "…" : `${fmtNum(p.score, decimals)}%`}</td>
+                    <td className="py-1 text-right font-mono">{fmtNum(p.weight)}</td>
+                    <td className="py-1 text-right font-mono">{p.score == null ? "…" : fmtNum(p.score * p.weight, decimals)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {round.missing && round.missing.length > 0 && (
+              <p className="mt-1 text-[11px] text-amber-700">
+                {`Not set up for this period: ${round.missing.join(", ")}. Left out; the other weights are re-scaled.`}
+              </p>
+            )}
+            <p className="mt-2 text-sm text-ink">
+              {round.score == null ? (
+                <span className="text-ink-400">The round is scored once every output has a score.</span>
+              ) : (
+                <>
+                  Round score = {fmtNum(round.parts.reduce((s, p) => s + (p.score ?? 0) * p.weight, 0), decimals)} ÷{" "}
+                  {fmtNum(round.weights_used)} ={" "}
+                  <span className="font-mono font-semibold">{fmtNum(round.score, decimals)}%</span>
+                </>
+              )}
+            </p>
+          </section>
+        )}
 
         {pap && (
           <section className="rounded-md border border-border bg-surface px-3 py-2 text-sm">

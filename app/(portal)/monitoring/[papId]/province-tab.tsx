@@ -5,7 +5,7 @@ import { useState, useTransition, useCallback, Fragment } from "react";
 import { deliverableState, todayInManila } from "@/lib/deliverable";
 import { RefreshCw, Edit2, Calculator, Lock } from "lucide-react";
 import type { Pap, PapActivity, PapFaScores, PapSubmission, PapWorkload, PortalRole, RatingSettings } from "@/lib/types";
-import { dueFor, fmtDateRange, mayEdit, parseTopics, periodOf, provinceOf, workloadFor } from "@/lib/types";
+import { dueFor, estFamily, fmtDateRange, mayEdit, parseTopics, periodOf, provinceOf, workloadFor } from "@/lib/types";
 import { upsertSubmission, getActivities, getSubmissions } from "@/lib/monitoring-actions";
 import ResponseRateCalculator from "./response-rate-calculator";
 import WorkloadPanel, { workloadRate } from "./workload-panel";
@@ -223,9 +223,10 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
   const canTopics = mayEdit(userRole, settings, "nr_topics", isHead);
   const canErrors = mayEdit(userRole, settings, "error_rate", isHead);
   const canExtension = mayEdit(userRole, settings, "extension", isHead);
-  // Establishment crops rubric: documents submitted and standards met (RSSO by default).
-  const isCrops = activity.rate_field_awards && activity.fa_category === "Establishment" && activity.fa_output === "CROPS";
-  const standardNames = settings?.establishment?.crops.standards ?? [];
+  // Establishment rubrics (crops, LPS:E, LaPAD): documents submitted and standards met (RSSO by default).
+  const estFam = activity.rate_field_awards && activity.fa_category === "Establishment" ? estFamily(activity.fa_output) : null;
+  const isCrops = estFam !== null;
+  const standardNames = (estFam === "crops" ? settings?.establishment?.crops.standards : settings?.establishment?.multi?.standards) ?? [];
   const canQuantity = mayEdit(userRole, settings, "est_quantity", isHead);
   const canStandards = mayEdit(userRole, settings, "est_standards", isHead);
   const initialQuantity = submission?.est_quantity ?? null;
@@ -577,8 +578,8 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
                   </select>
                   <p className="mt-1 text-[11px] text-ink-400">
                     {quantity === null ? "All, by default once submitted. " : ""}
-                    For RCSS:C, count the six documents (data files, output tables, compiling systems, narrative report,
-                    spot-check forms, supervisor&apos;s reports).
+                    {estFam === "crops" &&
+                      "For RCSS:C, count the six documents (data files, output tables, compiling systems, narrative report, spot-check forms, supervisor's reports)."}
                     {!canQuantity && " Your account can't change this."}
                   </p>
                 </div>
@@ -672,8 +673,10 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
 function ScoreChips({ act, sub, settings }: { act: PapActivity; sub?: PapSubmission; settings: RatingSettings | null }) {
   if (!act.rate_field_awards || !sub) return null;
   const chip = "text-[9px] px-1.5 py-0.5 rounded border font-mono whitespace-nowrap bg-surface text-ink-700 border-border";
-  if (act.fa_category === "Establishment" && act.fa_output === "CROPS") {
+  const fam = act.fa_category === "Establishment" ? estFamily(act.fa_output) : null;
+  if (fam) {
     const met = parseTopics(sub.est_standards);
+    const total = (fam === "crops" ? settings?.establishment?.crops.standards : settings?.establishment?.multi?.standards)?.length;
     const docs = sub.est_quantity === "half" ? "Docs ≥50%" : sub.est_quantity === "less" ? "Docs <50%" : null;
     if (!docs && met === null) return null;
     return (
@@ -681,7 +684,7 @@ function ScoreChips({ act, sub, settings }: { act: PapActivity; sub?: PapSubmiss
         {docs && <span className={chip}>{docs}</span>}
         {met !== null && (
           <span className={chip}>
-            Standards {met.length}/{settings?.establishment?.crops.standards.length ?? "?"}
+            Standards {met.length}/{total ?? "?"}
           </span>
         )}
       </>

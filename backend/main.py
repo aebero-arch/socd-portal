@@ -1228,6 +1228,37 @@ DEFAULT_RATING_SETTINGS = {
             # Points by number of standards met: index 0 = none ... last = all.
             "standard_points": [0, 15, 30, 45],
         },
+        # Multi-output rubric (LPS:E, LaPAD): each output scores Timeliness 30 + Quantity 20 +
+        # Quality 50 points; a quarter's outputs make one round, weighted by output weight
+        # (weights are re-scaled over the outputs the round has, so LaPAD's 90 counts as 100).
+        "multi": {
+            "timeliness": {
+                "bands": [
+                    {"max_days": -2, "points": 30},   # 2 or more days early
+                    {"max_days": -1, "points": 25},   # 1 day early
+                    {"max_days": 0, "points": 20},    # on the due date
+                    {"max_days": 1, "points": 15},    # 1 day late
+                ],
+                "later_points": 10,                   # 2 or more days late
+                "not_submitted_points": 0,
+            },
+            "quantity_points": {"all": 20, "half": 10, "less": 5},
+            "standards": [
+                "Correct computation",
+                "Consistent units of measure",
+                "Consistent reasons for data behaviour",
+            ],
+            "standard_points": [0, 15, 30, 50],
+            # Output weights (%) per family; codes are fixed (they are the deliverable tags).
+            "outputs": {
+                "LPS": [{"code": c, "name": n, "weight": w} for c, n, w in (
+                    ("DF", "Data Files", 15), ("PSW", "PSW-E", 10), ("EDRW", "EDRW", 25),
+                    ("LPF", "Provincial LPFPAS", 25), ("FMF", "FMF", 10),
+                    ("NR", "Provincial Narrative Report", 10), ("AUX", "Summary Report of Auxiliary Info", 5))],
+                "LPD": [{"code": c, "name": n, "weight": w} for c, n, w in (
+                    ("DF", "Data Files", 20), ("OT", "Output Tables", 20), ("EDRW", "EDRW", 30), ("FMF", "FMF", 20))],
+            },
+        },
     },
     # Who may edit each input, besides SuperAdmin (who always may).
     "permissions": {
@@ -1325,8 +1356,17 @@ class CropsSettings(BaseModel):
     standards: List[str] = Field(min_length=1, max_length=5)
     standard_points: List[float]
 
+class MultiOutput(BaseModel):
+    code: str = Field(max_length=8)
+    name: str = Field(max_length=100)
+    weight: float = Field(ge=0, le=100)
+
+class MultiSettings(CropsSettings):
+    outputs: Dict[str, List[MultiOutput]]
+
 class EstablishmentSettings(BaseModel):
     crops: CropsSettings
+    multi: Optional[MultiSettings] = None   # left out by older pages: defaults kept
 
 class RolePermission(BaseModel):
     pso: bool
@@ -1407,11 +1447,33 @@ def _check_rating_settings(body: RatingSettingsBody) -> dict:
             raise HTTPException(status_code=400, detail="Each crops rubric standard needs a name of up to 200 characters.")
         if len(c.standard_points) != len(names) + 1 or any(not (0 <= x <= 100) for x in c.standard_points):
             raise HTTPException(status_code=400, detail="Give crops rubric points from 0 to 100 for each number of standards met, from none to all.")
+        m = est.multi
+        if m is not None:
+            days = [b.max_days for b in m.timeliness.bands]
+            if days != sorted(set(days)):
+                raise HTTPException(status_code=400, detail="LPS:E / LaPAD timeliness: list the bands from earliest to latest, each different.")
+            mnames = [n.strip() for n in m.standards]
+            if any(not n or len(n) > 200 for n in mnames):
+                raise HTTPException(status_code=400, detail="Each LPS:E / LaPAD standard needs a name of up to 200 characters.")
+            if len(m.standard_points) != len(mnames) + 1 or any(not (0 <= x <= 100) for x in m.standard_points):
+                raise HTTPException(status_code=400, detail="Give LPS:E / LaPAD points from 0 to 100 for each number of standards met, from none to all.")
+            for fam, info in EST_MULTI.items():
+                sent_codes = [o.code for o in m.outputs.get(fam, [])]
+                if sent_codes != [code for code, _ in info["outputs"]]:
+                    raise HTTPException(status_code=400, detail=f"{info['name']} outputs: the list is incomplete. Reload the page and try again.")
+                if sum(o.weight for o in m.outputs[fam]) <= 0:
+                    raise HTTPException(status_code=400, detail=f"{info['name']} outputs: give at least one output a weight.")
     data = json.loads(body.model_dump_json())
     if est is None:
         data["establishment"] = copy.deepcopy(DEFAULT_RATING_SETTINGS["establishment"])
     else:
         data["establishment"]["crops"]["standards"] = [n.strip() for n in est.crops.standards]
+        if est.multi is None:
+            data["establishment"]["multi"] = copy.deepcopy(DEFAULT_RATING_SETTINGS["establishment"]["multi"])
+        else:
+            m = data["establishment"]["multi"]
+            m["standards"] = [n.strip() for n in est.multi.standards]
+            m["outputs"] = {fam: m["outputs"][fam] for fam in EST_MULTI}
     data["household"]["nr_topics"] = topics
     data["household"]["classes"] = [{**c, "code": c["code"].strip().upper()} for c in data["household"]["classes"]]
     data["household"]["province_class"] = {k: v.strip().upper() for k, v in data["household"]["province_class"].items()}
@@ -1479,16 +1541,44 @@ FA_CATEGORIES = ["Household", "Agri", "Establishment", "Censuses", "CBMS"]
 FA_OUTPUTS = {"nr": "NR", "narrative report": "NR", "df": "DF", "data files": "DF", "data file": "DF"}
 FA_OUTPUT_NAMES = {"NR": "Narrative Report", "DF": "Data Files"}
 # Establishment deliverables are tagged with their scoring family (stored in fa_output).
+# Multi-output families: a deliverable is one output, tagged "<family>:<output>" (e.g. "LPS:EDRW").
+EST_MULTI = {
+    "LPS": {"name": "LPS:E", "outputs": [("DF", "Data Files"), ("PSW", "PSW-E"), ("EDRW", "EDRW"),
+                                         ("LPF", "Provincial LPFPAS"), ("FMF", "FMF"),
+                                         ("NR", "Provincial Narrative Report"), ("AUX", "Summary Report of Auxiliary Info")]},
+    "LPD": {"name": "LaPAD", "outputs": [("DF", "Data Files"), ("OT", "Output Tables"), ("EDRW", "EDRW"), ("FMF", "FMF")]},
+}
 EST_OUTPUTS = {"crops": "CROPS", "crops rubric": "CROPS"}
 EST_OUTPUT_NAMES = {"CROPS": "Crops rubric"}
+for _fam, _info in EST_MULTI.items():
+    for _code, _name in _info["outputs"]:
+        _tag = f"{_fam}:{_code}"
+        EST_OUTPUT_NAMES[_tag] = f"{_info['name']} {_name}"
+        for _alias in (_tag, f"{_info['name']} {_name}", f"{_info['name']} {_code}", f"{_info['name']} · {_name}"):
+            EST_OUTPUTS[" ".join(_alias.split()).lower()] = _tag
+
+def _est_family(tag) -> Optional[str]:
+    """ "crops", "LPS" or "LPD" for an Establishment tag; None if untagged or unknown."""
+    if tag == "CROPS":
+        return "crops"
+    fam = (tag or "").split(":")[0]
+    return fam if ":" in (tag or "") and fam in EST_MULTI else None
+
+def _rubric_conf(settings: dict, family: Optional[str]) -> Optional[dict]:
+    """The rubric settings a family is scored with (LPS:E and LaPAD share one)."""
+    if family == "crops":
+        return settings["establishment"]["crops"]
+    if family in EST_MULTI:
+        return settings["establishment"]["multi"]
+    return None
 
 def _clean_est_output(value) -> Optional[str]:
-    """ "CROPS" from Crops / Crops rubric (any case); None if blank."""
+    """ "CROPS" or a multi-output tag ("LPS:EDRW") from its code or name (any case); None if blank."""
     wanted = " ".join((value or "").split()).lower()
     if not wanted:
         return None
     if wanted not in EST_OUTPUTS:
-        raise HTTPException(status_code=400, detail=f'Unknown Establishment scoring family "{value}". Use Crops rubric.')
+        raise HTTPException(status_code=400, detail=f'Unknown Establishment scoring family "{value}". Use Crops rubric, or an LPS:E or LaPAD output (e.g. LPS:EDRW).')
     return EST_OUTPUTS[wanted]
 SURVEY_DOMAINS = ["Provincial", "Regional", "National"]
 
@@ -1554,17 +1644,22 @@ def _check_one_output(db, pap_id: str, period: str, output: Optional[str], exclu
     """A PAP has at most one Narrative Report and one Data Files deliverable per period."""
     if not output:
         return
+    multi = _est_family(output) in EST_MULTI
+    if output not in FA_OUTPUT_NAMES and not multi:
+        return
     rows = db.execute(text("""
         SELECT id, activity_type, quarter, month, output_deliverable FROM pap_monitoring
-        WHERE pap_id = :pap_id AND fa_output = :output AND rate_field_awards AND fa_category = 'Household'
-    """), {"pap_id": pap_id, "output": output}).fetchall()
+        WHERE pap_id = :pap_id AND fa_output = :output AND rate_field_awards AND fa_category = :cat
+    """), {"pap_id": pap_id, "output": output, "cat": "Establishment" if multi else "Household"}).fetchall()
     for r in rows:
         if r.id != exclude_id and _period_of(r.activity_type, r.quarter, r.month) == period:
             label = "the one-time round" if period == "one-time" else period
+            rule = ("Each period has at most one deliverable per output." if multi
+                    else "Each period has at most one Narrative Report and one Data Files.")
+            name = EST_OUTPUT_NAMES[output] if multi else FA_OUTPUT_NAMES[output]
             raise HTTPException(
                 status_code=409,
-                detail=f'This PAP already has a {FA_OUTPUT_NAMES[output]} for {label}: "{r.output_deliverable}". '
-                       "Each period has at most one Narrative Report and one Data Files.",
+                detail=f'This PAP already has a {name} for {label}: "{r.output_deliverable}". {rule}',
             )
 
 def _set_round(db, pap_id: str, period: str, weight, domain, user_id=None):
@@ -2858,20 +2953,22 @@ def upsert_submission(
                 if not _may_edit(user, settings, "error_rate"):
                     raise HTTPException(status_code=403, detail="Your account can't change error rates for this year.")
                 score_fields[key] = value
-    crops = bool(act.rate_field_awards) and act.fa_category == "Establishment" and act.fa_output == "CROPS"
+    rubric = _rubric_conf(settings, _est_family(act.fa_output)) if (
+        act.rate_field_awards and act.fa_category == "Establishment") else None
+    crops = rubric is not None
     if "est_quantity" in sent:
         if body.est_quantity and not crops:
-            raise HTTPException(status_code=400, detail="Documents submitted are only for crops rubric deliverables.")
+            raise HTTPException(status_code=400, detail="Documents submitted are only for Establishment rubric deliverables (crops, LPS:E, LaPAD).")
         if body.est_quantity != (current.est_quantity if current else None):
             if not _may_edit(user, settings, "est_quantity"):
                 raise HTTPException(status_code=403, detail="Your account can't change documents submitted for this year.")
             score_fields["est_quantity"] = body.est_quantity
     if "est_standards" in sent:
         if body.est_standards is not None and not crops:
-            raise HTTPException(status_code=400, detail="Standards met are only for crops rubric deliverables.")
+            raise HTTPException(status_code=400, detail="Standards met are only for Establishment rubric deliverables (crops, LPS:E, LaPAD).")
         met = None
         if body.est_standards is not None:
-            count = len(settings["establishment"]["crops"]["standards"])
+            count = len(rubric["standards"])
             if any(i < 0 or i >= count for i in body.est_standards):
                 raise HTTPException(status_code=400, detail="Unknown standard. Reload the page and try again.")
             met = json.dumps(sorted(set(body.est_standards)))
@@ -2942,7 +3039,8 @@ def upsert_submission(
                     changes.append((k, _topics_text(old, settings), _topics_text(v, settings)))
             elif k == "est_standards":
                 if (old or None) != (v or None):
-                    changes.append((k, _standards_text(old, settings), _standards_text(v, settings)))
+                    names = rubric["standards"] if rubric else []
+                    changes.append((k, _standards_text(old, names), _standards_text(v, names)))
             elif k == "est_quantity":
                 changes.append((k, EST_QUANTITY_TEXT.get(old or "all"), EST_QUANTITY_TEXT.get(v or "all")))
             elif k in ("response_rate", "df_error_pct"):
@@ -3477,9 +3575,8 @@ CHANGE_LABELS = {
 }
 EST_QUANTITY_TEXT = {"all": "All required documents", "half": "50% or more", "less": "Less than 50%"}
 
-def _standards_text(value, settings) -> str:
+def _standards_text(value, names: list) -> str:
     """est_standards as words: null means every standard met (the default)."""
-    names = settings["establishment"]["crops"]["standards"] if settings else []
     if value is None:
         return "all met (default)"
     try:
@@ -4119,9 +4216,10 @@ def _days_text(days: int) -> str:
         return "on the due date"
     return f"{days} day{'s' if days != 1 else ''} late"
 
-def _score_crops(act, sub, crops: dict, today):
-    """Crops rubric points for one Establishment deliverable in one province or domain:
-    Timeliness (signed calendar days from the due date) + Quantity + Quality."""
+def _score_crops(act, sub, crops: dict, today, family: str = "crops"):
+    """Rubric points for one Establishment deliverable in one province or domain:
+    Timeliness (signed calendar days from the due date) + Quantity + Quality. Used by the
+    crops rubric and, per output, by the multi-output families (LPS:E, LaPAD)."""
     deadline = _to_date(sub.due_end) if sub and getattr(sub, "due_end", None) else _to_date(act.deadline)
     ext = _to_date(sub.extension_date) if sub and sub.extension_date else None
     due = ext or deadline
@@ -4178,7 +4276,11 @@ def _score_crops(act, sub, crops: dict, today):
     full = t_max + qn_max + ql_max
     total = None if t["points"] is None or q_pts is None else t["points"] + q_pts
     score = None if total is None or not full else total / full * 100
-    return {"family": "crops", "timeliness": t, "quality": q, "total": total, "max_total": full, "score": score}
+    out = {"family": "crops" if family == "crops" else "multi", "timeliness": t, "quality": q,
+           "total": total, "max_total": full, "score": score}
+    if family in EST_MULTI:
+        out.update(group=family, output=act.fa_output.split(":", 1)[1], output_name=EST_OUTPUT_NAMES.get(act.fa_output))
+    return out
 
 def _in_review(period: str, due, g: dict, year: int, period_filter) -> bool:
     """Whether a period counts in the review (mid-year: months up to the cut-off month,
@@ -4209,6 +4311,7 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
     # (Davao City counts toward Davao del Sur).
     est_offices = list(dict.fromkeys(list(offices) + [d for d, p in DOMAIN_PARENT.items() if p in offices]))
     crops_conf = settings["establishment"]["crops"]
+    multi_conf = settings["establishment"]["multi"]
 
     activities = {}
     rounds = {}   # (pap_id, period) -> {"NR": act, "DF": act}
@@ -4216,8 +4319,10 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
     for a in acts:
         if not a.rate_field_awards or a.monitoring_only:
             continue
-        if a.fa_category == "Establishment" and a.fa_output == "CROPS":
-            activities[a.id] = {o: _score_crops(a, subs.get((a.id, o)), crops_conf, today) for o in est_offices}
+        fam = _est_family(a.fa_output) if a.fa_category == "Establishment" else None
+        if fam:
+            conf = crops_conf if fam == "crops" else multi_conf
+            activities[a.id] = {o: _score_crops(a, subs.get((a.id, o)), conf, today, fam) for o in est_offices}
             est_acts.append(a)
             continue
         if a.fa_category == "Establishment":
@@ -4292,7 +4397,50 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
     # its own and Davao City's. The category rating is weighted by the Establishment PAP
     # weights (included PAPs only), over the PAPs the province runs.
     est_rounds = {o: [] for o in est_offices}
+    # Multi-output families: a PAP's outputs of one period make one round.
+    multi_groups = {}   # (pap_id, family, period) -> [act]
     for a in est_acts:
+        fam = _est_family(a.fa_output)
+        if fam in EST_MULTI:
+            multi_groups.setdefault((a.pap_id, fam, _period_of(a.activity_type, a.quarter, a.month)), []).append(a)
+    for (pap_id, fam, period), group in sorted(multi_groups.items(), key=lambda kv: (kv[0][0], kv[0][1], order.get(kv[0][2], 99))):
+        due_any = min((_to_date(x.deadline) for x in group), default=None)
+        if not _in_review(period, due_any, g, year, period_filter):
+            continue
+        weights = {x["code"]: float(x["weight"]) for x in multi_conf["outputs"].get(fam, [])}
+        names = dict(EST_MULTI[fam]["outputs"])
+        present = {x.fa_output.split(":", 1)[1] for x in group}
+        missing = [names[c] for c, _ in EST_MULTI[fam]["outputs"] if c not in present and weights.get(c)]
+        covered = _pap_coverage(paps[pap_id].offices if pap_id in paps else None)
+        code_order = [c for c, _ in EST_MULTI[fam]["outputs"]]
+        group = sorted(group, key=lambda x: code_order.index(x.fa_output.split(":", 1)[1]))
+        for o in est_offices:
+            if o not in covered:
+                continue
+            parts, pending = [], False
+            for x in group:
+                code = x.fa_output.split(":", 1)[1]
+                r = activities[x.id][o]
+                sc, unfinished = r["score"], False
+                if sc is None:
+                    if g.get("unfinished_rounds") == "zero":
+                        sc, unfinished = 0.0, True
+                    else:
+                        pending = True
+                parts.append({"activity_id": x.id, "output": code, "name": names[code],
+                              "weight": weights.get(code, 0.0), "score": sc, "unfinished": unfinished})
+            used = sum(p["weight"] for p in parts)
+            score = None
+            if not pending and used:
+                score = sum(p["score"] * p["weight"] for p in parts) / used
+            est_rounds[o].append({"pap_id": pap_id, "activity_id": group[0].id,
+                                  "activity_ids": [x.id for x in group], "period": period, "family": "multi",
+                                  "group": fam, "parts": parts, "weights_used": used, "missing": missing,
+                                  "score": score, "unfinished": any(p["unfinished"] for p in parts),
+                                  "status": "pending" if pending else "rated"})
+    for a in est_acts:
+        if _est_family(a.fa_output) != "crops":
+            continue
         period = _period_of(a.activity_type, a.quarter, a.month)
         due_any = _to_date(a.deadline)
         if not _in_review(period, due_any, g, year, period_filter):

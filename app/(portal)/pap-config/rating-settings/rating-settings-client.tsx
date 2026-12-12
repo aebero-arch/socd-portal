@@ -8,7 +8,8 @@ import { Lock, Plus, Save, Trash2, Check, AlertCircle } from "lucide-react";
 import { useSaveStatus } from "@/lib/form-status";
 import { saveRatingSettings } from "@/lib/rating-settings-actions";
 import { FA_CATEGORIES, PERMISSION_ROWS, PSO_OFFICES } from "@/lib/types";
-import type { CropsSettings, PortalRole, RatingSettings, RatingSettingsInfo, TimelinessScale } from "@/lib/types";
+import type { CropsSettings, EstMultiFamily, MultiSettings, PortalRole, RatingSettings, RatingSettingsInfo, TimelinessScale } from "@/lib/types";
+import { EST_MULTI } from "@/lib/types";
 
 const inputCls =
   "rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50";
@@ -198,10 +199,16 @@ function CropsEditor({
   crops,
   onChange,
   disabled,
+  name = "Crops",
+  intro,
 }: {
   crops: CropsSettings;
   onChange: (c: CropsSettings) => void;
   disabled: boolean;
+  /** Prefix for field labels (screen readers). */
+  name?: string;
+  /** Replaces the crops rubric's opening paragraph. */
+  intro?: (total: string) => ReactNode;
 }) {
   const ts = crops.timeliness;
   const setTs = (patch: Partial<CropsSettings["timeliness"]>) => onChange({ ...crops, timeliness: { ...ts, ...patch } });
@@ -226,12 +233,16 @@ function CropsEditor({
 
   return (
     <div className="space-y-5">
+      {intro ? (
+        <p className="text-xs text-ink-400">{intro(Number.isNaN(total) ? "…" : String(total))}</p>
+      ) : (
       <p className="text-xs text-ink-400">
         For deliverables tagged Field Awards → Establishment → Crops rubric (RCSS:C, CrPS:E, PPS:E, CPS:E, MPCSRS:E). A
         deliverable&apos;s score = (Timeliness + Quantity + Quality) ÷ {Number.isNaN(total) ? "…" : total} × 100. Each
         deliverable is its own round; a PAP&apos;s score is the average of its rounds, and Davao City is averaged with
         Davao del Sur.
       </p>
+      )}
       <Field
         label={`Timeliness (up to ${Number.isNaN(tMax) ? "…" : tMax} points)`}
         hint="Calendar days from the due date (or the extension). Use a negative number for days early: −2 means 2 or more days early."
@@ -240,14 +251,14 @@ function CropsEditor({
           {ts.bands.map((b, i) => (
             <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
               <span className="text-ink-400 w-24">{i === 0 ? "Up to" : "Then up to"}</span>
-              <Num label={`Crops band ${i + 1} days`} value={b.max_days} min={-60} max={365} disabled={disabled} onChange={(v) => setBand(i, "max_days", v)} />
+              <Num label={`${name} band ${i + 1} days`} value={b.max_days} min={-60} max={365} disabled={disabled} onChange={(v) => setBand(i, "max_days", v)} />
               <span className="text-ink-400 w-32">({signedDays(b.max_days)}) →</span>
-              <Num label={`Crops band ${i + 1} points`} value={b.points} min={0} max={100} disabled={disabled} onChange={(v) => setBand(i, "points", v)} />
+              <Num label={`${name} band ${i + 1} points`} value={b.points} min={0} max={100} disabled={disabled} onChange={(v) => setBand(i, "points", v)} />
               <span className="text-ink-400">points</span>
               {ts.bands.length > 1 && (
                 <button
                   type="button"
-                  aria-label={`Remove crops band ${i + 1}`}
+                  aria-label={`Remove ${name} band ${i + 1}`}
                   disabled={disabled}
                   onClick={() => setTs({ bands: ts.bands.filter((_, j) => j !== i) })}
                   className="p-1 text-ink-400 hover:text-red-500 cursor-pointer disabled:opacity-40"
@@ -270,12 +281,12 @@ function CropsEditor({
           </button>
           <div className="flex flex-wrap items-center gap-2 text-sm pt-1">
             <span className="text-ink-400 w-24">Later than that</span>
-            <Num label="Crops later points" value={ts.later_points} min={0} max={100} disabled={disabled} onChange={(v) => setTs({ later_points: v })} />
+            <Num label={`${name} later points`} value={ts.later_points} min={0} max={100} disabled={disabled} onChange={(v) => setTs({ later_points: v })} />
             <span className="text-ink-400">points</span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="text-ink-400 w-24">Not submitted</span>
-            <Num label="Crops not submitted points" value={ts.not_submitted_points} min={0} max={100} disabled={disabled} onChange={(v) => setTs({ not_submitted_points: v })} />
+            <Num label={`${name} not submitted points`} value={ts.not_submitted_points} min={0} max={100} disabled={disabled} onChange={(v) => setTs({ not_submitted_points: v })} />
             <span className="text-ink-400">points</span>
           </div>
         </div>
@@ -293,7 +304,7 @@ function CropsEditor({
             <div key={key} className="flex items-center gap-2 text-sm">
               <span className="text-ink-700 w-48">{label}</span>
               <Num
-                label={`Crops quantity ${label}`}
+                label={`${name} quantity ${label}`}
                 value={crops.quantity_points[key]}
                 min={0}
                 max={100}
@@ -360,6 +371,52 @@ function CropsEditor({
   );
 }
 
+/** LPS:E and LaPAD output weights: one weight per output; a round re-scales them over the outputs it has. */
+function OutputWeightsEditor({
+  multi,
+  onChange,
+  disabled,
+}: {
+  multi: MultiSettings;
+  onChange: (m: MultiSettings) => void;
+  disabled: boolean;
+}) {
+  return (
+    <div className="grid gap-5 md:grid-cols-2">
+      {(Object.keys(EST_MULTI) as EstMultiFamily[]).map((fam) => {
+        const rows = multi.outputs[fam] ?? [];
+        const sum = rows.reduce((t, o) => t + (Number.isNaN(o.weight) ? 0 : o.weight), 0);
+        return (
+          <Field
+            key={fam}
+            label={`${EST_MULTI[fam].name} output weights (total ${sum})`}
+            hint={sum === 100 ? undefined : `Totals ${sum}: each round's weights are re-scaled to 100.`}
+          >
+            <div className="space-y-1.5">
+              {rows.map((o, i) => (
+                <label key={o.code} className="flex items-center gap-2 text-sm">
+                  <span className="flex-1 text-ink-700">{o.name}</span>
+                  <Num
+                    label={`${EST_MULTI[fam].name} ${o.name} weight`}
+                    value={o.weight}
+                    min={0}
+                    max={100}
+                    disabled={disabled}
+                    onChange={(v) =>
+                      onChange({ ...multi, outputs: { ...multi.outputs, [fam]: rows.map((x, j) => (j === i ? { ...x, weight: v } : x)) } })
+                    }
+                  />
+                  <span className="w-4 text-ink-400">%</span>
+                </label>
+              ))}
+            </div>
+          </Field>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Problems the page can spot before saving (the API checks them again). */
 function problems(s: RatingSettings): string[] {
   const out: string[] = [];
@@ -384,6 +441,34 @@ function problems(s: RatingSettings): string[] {
       out.push("Crops rubric timeliness: list the bands from earliest to latest, each different.");
     }
     if (crops.standards.some((t) => !t.trim())) out.push("Every crops rubric standard needs a name.");
+  }
+  const multi = s.establishment?.multi;
+  if (multi) {
+    const days = multi.timeliness.bands.map((b) => b.max_days);
+    const weights = Object.values(multi.outputs).flat().map((o) => o.weight);
+    if (
+      nums([
+        ...days,
+        ...multi.timeliness.bands.map((b) => b.points),
+        multi.timeliness.later_points,
+        multi.timeliness.not_submitted_points,
+        multi.quantity_points.all,
+        multi.quantity_points.half,
+        multi.quantity_points.less,
+        ...multi.standard_points,
+        ...weights,
+      ])
+    ) {
+      out.push("LPS:E / LaPAD: fill in every number.");
+    } else if (days.some((d, i) => i > 0 && d <= days[i - 1])) {
+      out.push("LPS:E / LaPAD timeliness: list the bands from earliest to latest, each different.");
+    }
+    if (multi.standards.some((t) => !t.trim())) out.push("Every LPS:E / LaPAD standard needs a name.");
+    for (const fam of Object.keys(EST_MULTI) as EstMultiFamily[]) {
+      if ((multi.outputs[fam] ?? []).reduce((t, o) => t + (o.weight || 0), 0) <= 0) {
+        out.push(`${EST_MULTI[fam].name}: give at least one output a weight.`);
+      }
+    }
   }
   const h = s.household;
   const w = h.weights;
@@ -465,7 +550,9 @@ export default function RatingSettingsClient({
   const setHousehold = (patch: Partial<RatingSettings["household"]>) =>
     setSettings((s) => ({ ...s, household: { ...s.household, ...patch } }));
   const setCrops = (crops: CropsSettings) =>
-    setSettings((s) => ({ ...s, establishment: { ...(s.establishment ?? {}), crops } }));
+    setSettings((s) => ({ ...s, establishment: { ...s.establishment, crops } }));
+  const setMulti = (multi: MultiSettings) =>
+    setSettings((s) => ({ ...s, establishment: { ...s.establishment, multi } }));
 
   const weightTotal = h.weights.tnr + h.weights.qlnr + h.weights.tdf + h.weights.qldf;
   const categoryWeights = { ...DEFAULT_CATEGORY_WEIGHTS, ...(g.category_weights ?? {}) };
@@ -1029,9 +1116,25 @@ export default function RatingSettingsClient({
             <CropsEditor crops={settings.establishment.crops} onChange={setCrops} disabled={disabled} />
           </Section>
         )}
+        {settings.establishment?.multi && (
+          <Section title="LPS:E and LaPAD (outputs per quarter)" lead="Saved with the button at the bottom right, like the other settings on this page.">
+            <div className="space-y-6">
+              <CropsEditor
+                name="LPS:E / LaPAD"
+                crops={settings.establishment.multi}
+                onChange={(c) => setMulti({ ...settings.establishment.multi, ...c })}
+                disabled={disabled}
+                intro={(total) =>
+                  `For deliverables tagged with an LPS:E or LaPAD output (e.g. LPS:E · EDRW). Each output scores (Timeliness + Quantity + Quality) ÷ ${total} × 100. A quarter's outputs make one round: the output scores weighted by the output weights below, re-scaled over the outputs the round has. A PAP's score is the average of its rounds.`
+                }
+              />
+              <OutputWeightsEditor multi={settings.establishment.multi} onChange={setMulti} disabled={disabled} />
+            </div>
+          </Section>
+        )}
         <div className="rounded-xl border border-dashed border-border bg-surface px-5 py-6 text-center text-sm text-ink-400">
-          More scoring families come one at a time: LPS:E and LaPAD next, then MISSI/PPS, ASPBI/STEP, the administrative
-          data, QSPBI, CFS and price surveys.
+          More scoring families come one at a time: MISSI/PPS next, then ASPBI/STEP, the administrative data, QSPBI, CFS
+          and price surveys.
         </div>
       </div>
 

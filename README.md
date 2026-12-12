@@ -215,7 +215,7 @@ Rating Settings has six tabs: **General** (every category: permissions, decimals
 100% cap, PCW switch and province classes, category weights for the overall
 rating, the mid-year cut-off month, unfinished rounds at review time, the
 extension cap, holidays, workload per PAP), **Household** (its scales, topics,
-error bands, missing-output rule and PAP weights), and **Agri**, **Establishment**,
+error bands, missing-output rule and PAP weights), **Establishment** (PAPs and weights, the crops rubric, and the LPS:E / LaPAD rubric with output weights), and **Agri**,
 **Censuses** and **CBMS**, which wait for their rules. `?tab=household` opens a tab.
 
 **PAP Configuration → Rating Settings** holds, per year, how ratings are counted:

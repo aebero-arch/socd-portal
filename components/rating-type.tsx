@@ -102,10 +102,14 @@ export function RatingTypePicker({
             title="How this deliverable is scored. Without one it isn't scored yet."
           >
             <option value="">No scoring family</option>
-            {EST_OUTPUTS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
+            {[...new Set(EST_OUTPUTS.map((o) => o.group))].map((group) => (
+              <optgroup key={group} label={group === "Crops rubric" ? "Crops rubric" : `${group} outputs`}>
+                {EST_OUTPUTS.filter((o) => o.group === group).map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.label}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
         )}
@@ -148,7 +152,10 @@ export function RatingTypeBadges({ value, showUnset = true }: { value: Partial<R
   }
   const output =
     FA_OUTPUTS.find((o) => o.id === value.fa_output) ??
-    (value.fa_output === "CROPS" ? { id: "Crops" } : undefined);
+    (() => {
+      const est = EST_OUTPUTS.find((o) => o.id === value.fa_output);
+      return est ? { id: est.short } : undefined;
+    })();
   return (
     <>
       {value.rate_ipcr && <span className={`${base} bg-blue-50 text-blue-700 border-blue-200`}>IPCR</span>}
