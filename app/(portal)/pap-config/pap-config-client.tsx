@@ -57,12 +57,13 @@ const TEMPLATE_HEADERS = [
  * with a year it is the whole-year file: a "PAP" column first, plus a PAPs sheet
  * listing that year's PAP names to copy from.
  */
-export function downloadActivityTemplate(options?: { year: number; papNames: string[] }) {
+export function downloadActivityTemplate(options?: { year: number; papNames: string[]; rows?: string[][] }) {
   const forYear = !!options;
   const headers = forYear ? ["PAP", ...TEMPLATE_HEADERS] : TEMPLATE_HEADERS;
+  const rows = options?.rows ?? [];
 
-  // Blank template: only headers, no pre-filled sample rows
-  const ws = XLSX.utils.aoa_to_sheet([headers]);
+  // The template is blank (headers only); an export fills in the year's activities.
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
   ws["!cols"] = [
     ...(forYear ? [{ wch: 40 }] : []),
     { wch: 20 }, { wch: 14 }, { wch: 10 }, { wch: 50 }, { wch: 14 }, { wch: 14 }, { wch: 24 },
@@ -112,8 +113,8 @@ export function downloadActivityTemplate(options?: { year: number; papNames: str
     [
       "FA Output",
       "No",
-      "Narrative Report or Data Files (NR or DF also work); blank for no tag",
-      "Household only: which output of the round this is. Each PAP has at most one of each per month or quarter.",
+      "Household: Narrative Report or Data Files (NR or DF also work). Establishment: its scoring tag, e.g. CROPS or QNR. Blank for no tag",
+      "Household: which output of the round this is; each PAP has at most one of each per month or quarter. Establishment: which rubric scores it.",
     ],
     [
       "Monitoring Only",
@@ -137,8 +138,40 @@ export function downloadActivityTemplate(options?: { year: number; papNames: str
 
   XLSX.writeFile(
     wb,
-    forYear ? `PAP_Activities_${options!.year}_Import_Template.xlsx` : "PAP_Activities_Import_Template.xlsx"
+    options?.rows
+      ? `PAP_Activities_${options.year}.xlsx`
+      : forYear
+        ? `PAP_Activities_${options!.year}_Import_Template.xlsx`
+        : "PAP_Activities_Import_Template.xlsx"
   );
+}
+
+const yesNo = (v: boolean) => (v ? "Yes" : "No");
+const FREQUENCY_LABEL: Record<string, string> = { monthly: "Monthly", quarterly: "Quarterly", "one-time": "One-Time" };
+
+/**
+ * Downloads a year's activities in the whole-year template's layout, so the file
+ * can be edited and imported again. Dates are written as YYYY-MM-DD text.
+ */
+export function downloadYearActivities(year: number, paps: PapWithDetails[]) {
+  const rows = paps.flatMap((pap) =>
+    pap.activities.map((a) => [
+      pap.name,
+      FREQUENCY_LABEL[a.activity_type] ?? a.activity_type,
+      a.activity_type === "monthly" ? a.month ?? "" : "",
+      a.activity_type === "quarterly" ? a.quarter ?? "" : "",
+      a.output_deliverable,
+      a.start_date ?? "",
+      a.deadline ?? "",
+      yesNo(a.response_rate_fillable),
+      a.monitoring_only ? "" : yesNo(a.rate_ipcr),
+      a.monitoring_only ? "" : yesNo(a.rate_field_awards),
+      a.rate_field_awards ? a.fa_category ?? "" : "",
+      a.rate_field_awards ? a.fa_output ?? "" : "",
+      yesNo(a.monitoring_only),
+    ])
+  );
+  downloadActivityTemplate({ year, papNames: paps.map((p) => p.name), rows });
 }
 
 /** YYYY-MM-DD from calendar parts, with no time-zone conversion. */
@@ -1348,8 +1381,12 @@ function parseActivityRow(row: Record<string, unknown>, papKeys?: Set<string>): 
   if (rateFieldAwards && !category) {
     errs.push(rawCategory ? `Unknown Field Awards category "${rawCategory}"` : "Missing Field Awards category");
   }
-  if (category === "Household" && rawOutputTag && !faOutput) errs.push(`Unknown FA Output "${rawOutputTag}"`);
-  if (rawOutputTag && category !== "Household") errs.push("FA Output is only for Field Awards Household");
+  if ((category === "Household" || category === "Establishment") && rawOutputTag && !faOutput) {
+    errs.push(`Unknown FA Output "${rawOutputTag}" for ${category}`);
+  }
+  if (rawOutputTag && category !== "Household" && category !== "Establishment") {
+    errs.push("FA Output is only for Field Awards Household or Establishment");
+  }
   if (monitoringOnly && (rateFieldAwards || isYes(rawIpcr))) errs.push("Monitoring Only can't be combined with IPCR or Field Awards");
 
   return {
@@ -1809,6 +1846,18 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
             >
               <FileSpreadsheet size={14} className="text-emerald-600" /> Download {year} template
             </button>
+            {paps.some((p) => p.activities.length > 0) && (
+              <button
+                onClick={() => {
+                  moreRef.current?.removeAttribute("open");
+                  downloadYearActivities(year, paps);
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-mono text-ink hover:bg-ink/[0.04] cursor-pointer"
+                title={`All ${year} activities in the import template's layout: edit and import them again`}
+              >
+                <Download size={14} className="text-emerald-600" /> Export {year} activities
+              </button>
+            )}
             {paps.length > 0 && (
               <button
                 onClick={() => {
