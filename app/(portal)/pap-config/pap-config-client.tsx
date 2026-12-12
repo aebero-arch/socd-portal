@@ -141,23 +141,33 @@ export function downloadActivityTemplate(options?: { year: number; papNames: str
   );
 }
 
-function parseExcelDate(val: any): string {
-  if (!val) return "";
+/** YYYY-MM-DD from calendar parts, with no time-zone conversion. */
+function ymd(y: number, m: number, d: number): string {
+  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+/**
+ * A date cell as YYYY-MM-DD. Keeps the calendar day the person typed: converting
+ * through UTC would turn "March 3, 2026" into 2026-03-02 at Philippine time.
+ */
+function parseExcelDate(val: unknown): string {
+  if (val === null || val === undefined || val === "") return "";
   if (typeof val === "number") {
-    // Excel date serial (days since 1899-12-30)
-    const date = new Date(Math.round((val - 25569) * 86400 * 1000));
-    return date.toISOString().split("T")[0];
+    // An Excel date serial: SheetJS splits it into its calendar parts.
+    const p = XLSX.SSF.parse_date_code(val);
+    return p ? ymd(p.y, p.m, p.d) : String(val);
   }
   if (val instanceof Date) {
-    return val.toISOString().split("T")[0];
+    return ymd(val.getFullYear(), val.getMonth() + 1, val.getDate());
   }
   const str = String(val).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
     return str;
   }
+  // Text such as "3/3/2026" or "March 3, 2026" parses as local midnight: read the local day back.
   const d = new Date(str);
   if (!isNaN(d.getTime())) {
-    return d.toISOString().split("T")[0];
+    return ymd(d.getFullYear(), d.getMonth() + 1, d.getDate());
   }
   return str;
 }
