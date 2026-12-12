@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, CheckCircle2, ChevronLeft, Download, LayoutList, Loader2, Search, Upload, UserPlus, UserSquare2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronLeft, Download, FileSpreadsheet, LayoutList, Loader2, Search, Upload, UserPlus, UserSquare2 } from "lucide-react";
 import Avatar from "@/components/avatar";
 import AssignedProjects from "@/components/profile/assigned-projects";
 import ProfileHeader from "@/components/profile/profile-header";
@@ -10,7 +10,7 @@ import ProfileInformation from "@/components/profile/profile-information";
 import type { PersonSummary, Profile } from "@/lib/profile";
 import { OFFICES, type PortalRole } from "@/lib/types";
 import { loadPersonProfile } from "./profile-actions";
-import { checkImportRows, exportPeople, parseImportedData, readImportRows, type CheckedRow } from "./import-export";
+import { checkImportRows, downloadImportTemplate, exportPeople, parseImportedData, readImportRows, type CheckedRow } from "./import-export";
 import ImportDialog from "./import-dialog";
 import StaffModal from "./staff-modal";
 import ManageBar, { AccountTag } from "./manage-bar";
@@ -380,6 +380,16 @@ export default function DirectoryClient({
         <button type="button" onClick={() => exportPeople(filtered)} className={toolButton}>
           <Download size={14} aria-hidden="true" /> Export
         </button>
+        {isSuperAdmin && (
+          <button
+            type="button"
+            onClick={downloadImportTemplate}
+            className={toolButton}
+            title="Excel file with the columns the import reads, instructions and the accepted office names"
+          >
+            <FileSpreadsheet size={14} aria-hidden="true" /> Template
+          </button>
+        )}
         {isSuperAdmin && (
           <label className={`${toolButton} ${importState.step === "reading" ? "opacity-50 pointer-events-none" : ""}`}>
             <Upload size={14} aria-hidden="true" /> Import list

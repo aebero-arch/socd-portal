@@ -130,6 +130,41 @@ export function importRowForm(item: ImportRow): FormData {
   return formData;
 }
 
+/** The import file's columns, in the order the template and the export use. */
+const IMPORT_HEADERS = ["Name", "Position", "Office/Province", "Email Address", "Contact Number"];
+
+/**
+ * Downloads a blank import file: a Personnel sheet with the columns the import
+ * reads, an Instructions sheet, and an Offices sheet with the accepted office names.
+ */
+export function downloadImportTemplate() {
+  const offices = ["RSSO", ...OFFICES];
+  const ws = XLSX.utils.aoa_to_sheet([IMPORT_HEADERS]);
+  ws["!cols"] = [{ wch: 32 }, { wch: 28 }, { wch: 20 }, { wch: 32 }, { wch: 20 }];
+
+  const wsInst = XLSX.utils.aoa_to_sheet([
+    ["Column", "Required?", "Accepted values", "Notes"],
+    ["Name", "Yes", "Text", "Full name, as it should appear in the directory (e.g. Juan Dela Cruz)"],
+    ["Position", "Yes", "Text", "Position or designation (e.g. Statistical Analyst)"],
+    ["Office/Province", "Yes", "One name from the Offices sheet", "Must match exactly; capitals don't matter"],
+    ["Email Address", "Yes", "An email address", "Must not already be in the directory, or appear twice in this file"],
+    ["Contact Number", "No", "e.g. 09171234567 or +63 917 123 4567", "Without a +country code, +63 is assumed"],
+    [],
+    ["Importing adds personnel records only. It never creates portal accounts: provision those in User Accounts."],
+    ["Before anything is saved, the portal shows every row and the reason any row will be skipped."],
+  ]);
+  wsInst["!cols"] = [{ wch: 18 }, { wch: 11 }, { wch: 38 }, { wch: 70 }];
+
+  const wsOffices = XLSX.utils.aoa_to_sheet([["Office/Province"], ...offices.map((o) => [o])]);
+  wsOffices["!cols"] = [{ wch: 24 }];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, "Personnel");
+  XLSX.utils.book_append_sheet(wb, wsInst, "Instructions");
+  XLSX.utils.book_append_sheet(wb, wsOffices, "Offices");
+  XLSX.writeFile(wb, "Personnel_Import_Template.xlsx");
+}
+
 /**
  * One CSV cell. A value starting with = + - @ (or a tab/return) is prefixed with
  * an apostrophe so Excel shows it as text instead of running it as a formula.
