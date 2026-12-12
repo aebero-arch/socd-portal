@@ -92,30 +92,30 @@ export default function ImportDialog({
           <thead className="bg-ink-50/60 text-ink-400 font-mono uppercase tracking-wide">
             <tr>
               <th scope="col" className="px-3 py-2 font-normal">Row</th>
+              <th scope="col" className="px-3 py-2 font-normal">Status</th>
               <th scope="col" className="px-3 py-2 font-normal">Name</th>
               <th scope="col" className="px-3 py-2 font-normal">Position</th>
               <th scope="col" className="px-3 py-2 font-normal">Office</th>
               <th scope="col" className="px-3 py-2 font-normal">Email</th>
               <th scope="col" className="px-3 py-2 font-normal">Contact</th>
-              <th scope="col" className="px-3 py-2 font-normal">Status</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
             {shown.map((r) => (
               <tr key={r.line} className={r.problem ? "bg-red-50/40" : undefined}>
                 <td className="px-3 py-2 font-mono text-ink-400">{r.line}</td>
-                <td className="px-3 py-2 text-ink">{r.name || <span className="text-ink-400">—</span>}</td>
-                <td className="px-3 py-2">{r.role || <span className="text-ink-400">—</span>}</td>
-                <td className="px-3 py-2">{r.office ?? (r.office_text || <span className="text-ink-400">—</span>)}</td>
-                <td className="px-3 py-2 break-all">{r.email || <span className="text-ink-400">—</span>}</td>
-                <td className="px-3 py-2 whitespace-nowrap">{r.local_ext || <span className="text-ink-400">—</span>}</td>
-                <td className="px-3 py-2">
+                <td className="px-3 py-2 min-w-[11rem]">
                   {r.problem ? (
                     <span className="text-red-700">{r.problem}</span>
                   ) : (
                     <span className="text-emerald-700">Ready</span>
                   )}
                 </td>
+                <td className="px-3 py-2 text-ink min-w-[10rem]">{r.name || <span className="text-ink-400">—</span>}</td>
+                <td className="px-3 py-2 min-w-[9rem]">{r.role || <span className="text-ink-400">—</span>}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{r.office ?? (r.office_text || <span className="text-ink-400">—</span>)}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{r.email || <span className="text-ink-400">—</span>}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{r.local_ext || <span className="text-ink-400">—</span>}</td>
               </tr>
             ))}
           </tbody>
