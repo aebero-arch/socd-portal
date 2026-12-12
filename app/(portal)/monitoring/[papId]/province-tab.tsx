@@ -225,7 +225,8 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
   const canExtension = mayEdit(userRole, settings, "extension", isHead);
   // Establishment rubrics (crops, LPS:E, LaPAD): documents submitted and standards met (RSSO by default).
   const estFam = activity.rate_field_awards && activity.fa_category === "Establishment" ? estFamily(activity.fa_output) : null;
-  const isCrops = estFam !== null;
+  // MISSI / PPS is scored from the Workload panel's counts, so it has no inputs here.
+  const isCrops = estFam !== null && estFam !== "monthly";
   const standardNames = (estFam === "crops" ? settings?.establishment?.crops.standards : settings?.establishment?.multi?.standards) ?? [];
   const canQuantity = mayEdit(userRole, settings, "est_quantity", isHead);
   const canStandards = mayEdit(userRole, settings, "est_standards", isHead);
@@ -674,6 +675,7 @@ function ScoreChips({ act, sub, settings }: { act: PapActivity; sub?: PapSubmiss
   if (!act.rate_field_awards || !sub) return null;
   const chip = "text-[9px] px-1.5 py-0.5 rounded border font-mono whitespace-nowrap bg-surface text-ink-700 border-border";
   const fam = act.fa_category === "Establishment" ? estFamily(act.fa_output) : null;
+  if (fam === "monthly") return null;
   if (fam) {
     const met = parseTopics(sub.est_standards);
     const total = (fam === "crops" ? settings?.establishment?.crops.standards : settings?.establishment?.multi?.standards)?.length;

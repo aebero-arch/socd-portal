@@ -427,6 +427,10 @@ def init_db():
                 # positions; NULL = all met by default).
                 ("pap_submissions", "est_quantity",   "ALTER TABLE pap_submissions ADD COLUMN est_quantity VARCHAR(8) NULL"),
                 ("pap_submissions", "est_standards",  "ALTER TABLE pap_submissions ADD COLUMN est_standards VARCHAR(64) NULL"),
+                # Counts per period beside the workload (Establishment E4): which count columns a
+                # PAP uses (JSON list of COUNT_COLUMNS ids) and each period's counts (JSON {id: n}).
+                ("paps", "count_columns",             "ALTER TABLE paps ADD COLUMN count_columns VARCHAR(255) NULL"),
+                ("pap_workload", "counts",            "ALTER TABLE pap_workload ADD COLUMN counts VARCHAR(1000) NULL"),
                 # Portal account of a personnel record (User Accounts): NULL = no account yet,
                 # "active" or "deactivated". Records that existed before this column could all
                 # sign in, so they become active accounts when it is added (see below).
@@ -1120,6 +1124,7 @@ class PapWorkloadSetting(BaseModel):
     enabled: bool
     uniform: bool = True
     sample_label: Optional[str] = Field(default=None, max_length=40)
+    count_columns: Optional[List[str]] = Field(default=None, max_length=20)   # None: unchanged
 
 class WorkloadSettingsUpdate(BaseModel):
     paps: List[PapWorkloadSetting] = Field(max_length=1000)
@@ -1128,6 +1133,8 @@ class WorkloadRow(BaseModel):
     period: str = Field(max_length=32)          # a period of the PAP, or "all" (uniform workload)
     workload: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     responded: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+    # Count columns (COUNT_COLUMNS ids → whole numbers or null). None: unchanged.
+    counts: Optional[Dict[str, Optional[int]]] = None
 
 class WorkloadUpdate(BaseModel):
     rows: List[WorkloadRow] = Field(max_length=100)
@@ -1228,6 +1235,10 @@ DEFAULT_RATING_SETTINGS = {
             # Points by number of standards met: index 0 = none ... last = all.
             "standard_points": [0, 15, 30, 45],
         },
+        # Monthly questionnaires (MISSI, PPS): shares of the month's workload. Timeliness =
+        # received by the cut-off, Quantity = received, Quality = good questionnaires. A PAP's
+        # Timeliness and Quality are averaged over its months; Quantity uses the totals.
+        "monthly": {"t_points": 35, "qn_points": 30, "ql_points": 35},
         # Multi-output rubric (LPS:E, LaPAD): each output scores Timeliness 30 + Quantity 20 +
         # Quality 50 points; a quarter's outputs make one round, weighted by output weight
         # (weights are re-scaled over the outputs the round has, so LaPAD's 90 counts as 100).
@@ -1277,7 +1288,7 @@ PERMISSION_LABELS = {
     "nr_topics": "narrative report topics",
     "error_rate": "data file error rates",
     "extension": "approved extension dates",
-    "workload": "workload and samples responded",
+    "workload": "workload, samples responded and counts",
     "est_quantity": "documents submitted (Establishment)",
     "est_standards": "standards met (Establishment)",
 }
@@ -1364,9 +1375,15 @@ class MultiOutput(BaseModel):
 class MultiSettings(CropsSettings):
     outputs: Dict[str, List[MultiOutput]]
 
+class MonthlySettings(BaseModel):
+    t_points: float = Field(ge=0, le=100)
+    qn_points: float = Field(ge=0, le=100)
+    ql_points: float = Field(ge=0, le=100)
+
 class EstablishmentSettings(BaseModel):
     crops: CropsSettings
     multi: Optional[MultiSettings] = None   # left out by older pages: defaults kept
+    monthly: Optional[MonthlySettings] = None
 
 class RolePermission(BaseModel):
     pso: bool
@@ -1468,6 +1485,10 @@ def _check_rating_settings(body: RatingSettingsBody) -> dict:
         data["establishment"] = copy.deepcopy(DEFAULT_RATING_SETTINGS["establishment"])
     else:
         data["establishment"]["crops"]["standards"] = [n.strip() for n in est.crops.standards]
+        if est.monthly is None:
+            data["establishment"]["monthly"] = copy.deepcopy(DEFAULT_RATING_SETTINGS["establishment"]["monthly"])
+        elif est.monthly.t_points + est.monthly.qn_points + est.monthly.ql_points <= 0:
+            raise HTTPException(status_code=400, detail="MISSI / PPS: give at least one part some points.")
         if est.multi is None:
             data["establishment"]["multi"] = copy.deepcopy(DEFAULT_RATING_SETTINGS["establishment"]["multi"])
         else:
@@ -1548,8 +1569,9 @@ EST_MULTI = {
                                          ("NR", "Provincial Narrative Report"), ("AUX", "Summary Report of Auxiliary Info")]},
     "LPD": {"name": "LaPAD", "outputs": [("DF", "Data Files"), ("OT", "Output Tables"), ("EDRW", "EDRW"), ("FMF", "FMF")]},
 }
-EST_OUTPUTS = {"crops": "CROPS", "crops rubric": "CROPS"}
-EST_OUTPUT_NAMES = {"CROPS": "Crops rubric"}
+EST_OUTPUTS = {"crops": "CROPS", "crops rubric": "CROPS", "qnr": "QNR", "missi / pps": "QNR", "missi/pps": "QNR",
+               "monthly questionnaires": "QNR", "missi / pps questionnaires": "QNR", "monthly questionnaires (missi, pps)": "QNR"}
+EST_OUTPUT_NAMES = {"CROPS": "Crops rubric", "QNR": "MISSI / PPS questionnaires"}
 for _fam, _info in EST_MULTI.items():
     for _code, _name in _info["outputs"]:
         _tag = f"{_fam}:{_code}"
@@ -1558,9 +1580,11 @@ for _fam, _info in EST_MULTI.items():
             EST_OUTPUTS[" ".join(_alias.split()).lower()] = _tag
 
 def _est_family(tag) -> Optional[str]:
-    """ "crops", "LPS" or "LPD" for an Establishment tag; None if untagged or unknown."""
+    """ "crops", "monthly", "LPS" or "LPD" for an Establishment tag; None if untagged or unknown."""
     if tag == "CROPS":
         return "crops"
+    if tag == "QNR":
+        return "monthly"
     fam = (tag or "").split(":")[0]
     return fam if ":" in (tag or "") and fam in EST_MULTI else None
 
@@ -1578,7 +1602,7 @@ def _clean_est_output(value) -> Optional[str]:
     if not wanted:
         return None
     if wanted not in EST_OUTPUTS:
-        raise HTTPException(status_code=400, detail=f'Unknown Establishment scoring family "{value}". Use Crops rubric, or an LPS:E or LaPAD output (e.g. LPS:EDRW).')
+        raise HTTPException(status_code=400, detail=f'Unknown Establishment scoring family "{value}". Use Crops rubric, MISSI / PPS questionnaires, or an LPS:E or LaPAD output (e.g. LPS:EDRW).')
     return EST_OUTPUTS[wanted]
 SURVEY_DOMAINS = ["Provincial", "Regional", "National"]
 
@@ -3133,8 +3157,8 @@ def copy_paps_to_year(body: PapCopyYear, request: Request, user=Depends(verify_s
             new_pap_id = str(uuid.uuid4())
             db.execute(
                 text("INSERT INTO paps (id, name, service, year, workload_enabled, workload_uniform, sample_label, fa_weight, "
-                     "offices, est_included, est_weight) "
-                     "VALUES (:id, :name, :service, :year, :we, :wu, :sl, :fw, :of, :ei, :ew)"),
+                     "offices, est_included, est_weight, count_columns) "
+                     "VALUES (:id, :name, :service, :year, :we, :wu, :sl, :fw, :of, :ei, :ew, :cc)"),
                 {"id": new_pap_id, "name": pap.name, "service": pap.service, "year": to_year,
                  "we": bool(getattr(pap, "workload_enabled", False)),
                  "wu": bool(getattr(pap, "workload_uniform", True)),
@@ -3142,7 +3166,8 @@ def copy_paps_to_year(body: PapCopyYear, request: Request, user=Depends(verify_s
                  "fw": getattr(pap, "fa_weight", None),
                  "of": getattr(pap, "offices", None),
                  "ei": bool(getattr(pap, "est_included", False)),
-                 "ew": getattr(pap, "est_weight", None)},
+                 "ew": getattr(pap, "est_weight", None),
+                 "cc": getattr(pap, "count_columns", None)},
             )
             acts = db.execute(
                 text("SELECT * FROM pap_monitoring WHERE pap_id = :pid ORDER BY sort_order, deadline"), {"pid": pap.id}
@@ -3928,23 +3953,50 @@ def _pap_periods(db, pap_id: str) -> list:
     order = {p: i for i, p in enumerate(PERIOD_ORDER)}
     return sorted({_period_of(r.activity_type, r.quarter, r.month) for r in rows}, key=lambda p: order.get(p, 99))
 
+# Counts a province may enter per period beside the workload, chosen per PAP. "max" names
+# what a count can't exceed (another count, or the workload).
+COUNT_COLUMNS = [
+    {"id": "received_cutoff", "label": "Received by cut-off", "max": ["received", "workload"]},
+    {"id": "received", "label": "Received", "max": ["workload"]},
+    {"id": "good", "label": "Good", "max": ["received", "workload"]},
+]
+COUNT_IDS = [c["id"] for c in COUNT_COLUMNS]
+COUNT_LABELS = {c["id"]: c["label"] for c in COUNT_COLUMNS}
+
+def _json_list(value) -> list:
+    try:
+        v = json.loads(value) if value else []
+        return v if isinstance(v, list) else []
+    except (ValueError, TypeError):
+        return []
+
+def _json_counts(value) -> dict:
+    try:
+        v = json.loads(value) if value else {}
+    except (ValueError, TypeError):
+        return {}
+    return {k: n for k, n in v.items() if k in COUNT_IDS and isinstance(n, int)} if isinstance(v, dict) else {}
+
 def _workload_settings(pap) -> dict:
+    cols = _json_list(getattr(pap, "count_columns", None))
     return {
         "enabled": bool(pap.workload_enabled),
         "uniform": bool(pap.workload_uniform),
         "sample_label": pap.sample_label or "samples",
+        "count_columns": [c for c in COUNT_IDS if c in cols],
     }
 
 @app.get("/api/workload-settings/{year}")
 def get_workload_settings(year: int, user=Depends(verify_session), db: Session = Depends(get_db)):
     year = _clean_year(year)
     paps = db.execute(text(
-        "SELECT id, name, workload_enabled, workload_uniform, sample_label FROM paps WHERE year = :y ORDER BY name"
+        "SELECT id, name, workload_enabled, workload_uniform, sample_label, count_columns FROM paps WHERE year = :y ORDER BY name"
     ), {"y": year}).fetchall()
     return {
         "year": year,
         "locked": _year_locked(db, year),
         "paps": [{"pap_id": p.id, "pap_name": p.name, **_workload_settings(p)} for p in paps],
+        "count_columns": [{"id": c["id"], "label": c["label"]} for c in COUNT_COLUMNS],
     }
 
 @app.put("/api/workload-settings/{year}")
@@ -3960,6 +4012,12 @@ def save_workload_settings(year: int, body: WorkloadSettingsUpdate, request: Req
             db.execute(text(
                 "UPDATE paps SET workload_enabled = :e, workload_uniform = :u, sample_label = :l WHERE id = :id"
             ), {"e": p.enabled, "u": p.uniform, "l": label, "id": p.pap_id})
+            if p.count_columns is not None:
+                if any(c not in COUNT_IDS for c in p.count_columns):
+                    raise HTTPException(status_code=400, detail="Unknown count column. Reload the page and try again.")
+                cols = [c for c in COUNT_IDS if c in p.count_columns]
+                db.execute(text("UPDATE paps SET count_columns = :c WHERE id = :id"),
+                           {"c": json.dumps(cols) if cols else None, "id": p.pap_id})
         db.commit()
     except HTTPException:
         db.rollback()
@@ -3973,18 +4031,20 @@ def save_workload_settings(year: int, body: WorkloadSettingsUpdate, request: Req
 @app.get("/api/paps/{pap_id}/workload")
 def get_pap_workload(pap_id: str, user=Depends(verify_session), db: Session = Depends(get_db)):
     pap = db.execute(text(
-        "SELECT id, year, workload_enabled, workload_uniform, sample_label FROM paps WHERE id = :id"
+        "SELECT id, year, workload_enabled, workload_uniform, sample_label, count_columns FROM paps WHERE id = :id"
     ), {"id": pap_id}).fetchone()
     if not pap:
         raise HTTPException(status_code=404, detail="PAP not found")
     rows = db.execute(text(
-        "SELECT office, period, workload, responded FROM pap_workload WHERE pap_id = :p"
+        "SELECT office, period, workload, responded, counts FROM pap_workload WHERE pap_id = :p"
     ), {"p": pap_id}).fetchall()
     return {
         "pap_id": pap_id,
         "settings": _workload_settings(pap),
         "periods": _pap_periods(db, pap_id),
-        "rows": [dict(r._mapping) for r in rows],
+        "rows": [{"office": r.office, "period": r.period, "workload": r.workload, "responded": r.responded,
+                  "counts": _json_counts(r.counts)} for r in rows],
+        "count_columns": [{"id": c["id"], "label": c["label"]} for c in COUNT_COLUMNS],
     }
 
 @app.put("/api/paps/{pap_id}/workload/{office}")
@@ -3994,7 +4054,7 @@ def save_pap_workload(pap_id: str, office: str, body: WorkloadUpdate, request: R
     if office not in DOMAIN_OFFICES:
         raise HTTPException(status_code=400, detail=f"Unknown province: {office}")
     pap = db.execute(text(
-        "SELECT id, year, workload_enabled, workload_uniform, offices FROM paps WHERE id = :id"
+        "SELECT id, year, workload_enabled, workload_uniform, offices, count_columns FROM paps WHERE id = :id"
     ), {"id": pap_id}).fetchone()
     if not pap:
         raise HTTPException(status_code=404, detail="PAP not found")
@@ -4018,7 +4078,7 @@ def save_pap_workload(pap_id: str, office: str, body: WorkloadUpdate, request: R
     existing = {
         row.period: row
         for row in db.execute(text(
-            "SELECT period, workload, responded FROM pap_workload WHERE pap_id = :p AND office = :o"
+            "SELECT period, workload, responded, counts FROM pap_workload WHERE pap_id = :p AND office = :o"
         ), {"p": pap_id, "o": office}).fetchall()
     }
     sent = {r.period: r for r in body.rows}
@@ -4034,24 +4094,61 @@ def save_pap_workload(pap_id: str, office: str, body: WorkloadUpdate, request: R
         if w is not None and r.responded > w:
             label = "the one-time round" if r.period == "one-time" else r.period
             raise HTTPException(status_code=400, detail=f"{label}: samples responded ({r.responded}) can't be more than the workload ({w}).")
+    # Counts: only the PAP's count columns, only for real periods, each within its limits.
+    used_cols = set(_json_list(pap.count_columns))
+    new_counts = {}
+    for r in body.rows:
+        if r.counts is None:
+            continue
+        label = "the one-time round" if r.period == "one-time" else r.period
+        if r.period == "all":
+            if any(v is not None for v in r.counts.values()):
+                raise HTTPException(status_code=400, detail="Counts are entered per period, not for every period at once.")
+            continue
+        for k, v in r.counts.items():
+            if k not in COUNT_IDS or (k not in used_cols and v is not None):
+                raise HTTPException(status_code=400, detail=f"{label}: this PAP doesn't use the count \"{COUNT_LABELS.get(k, k)}\".")
+            if v is not None and (v < 0 or v > 10_000_000):
+                raise HTTPException(status_code=400, detail=f"{label}: counts are whole numbers of 0 or more.")
+        old = _json_counts(existing[r.period].counts) if r.period in existing else {}
+        merged = {**old, **{k: v for k, v in r.counts.items() if v is not None}}
+        for k, v in r.counts.items():
+            if v is None:
+                merged.pop(k, None)
+        values = {**merged, "workload": workload_of(r.period)}
+        for col in COUNT_COLUMNS:
+            v = merged.get(col["id"])
+            for cap in col["max"] if v is not None else []:
+                limit = values.get(cap)
+                if limit is not None and v > limit:
+                    cap_name = "the workload" if cap == "workload" else COUNT_LABELS[cap].lower()
+                    raise HTTPException(status_code=400, detail=f"{label}: {col['label'].lower()} ({v}) can't be more than {cap_name} ({limit}).")
+        new_counts[r.period] = merged
     try:
         for r in body.rows:
             old = existing.get(r.period)
             label = "Same every period" if r.period == "all" else ("One-time" if r.period == "one-time" else r.period)
-            _log_changes(db, user, pap_id, office, [
+            old_counts = _json_counts(old.counts) if old else {}
+            changes = [
                 ("workload", old.workload if old else None, r.workload),
                 ("responded", old.responded if old else None, r.responded),
-            ], subject=f"Workload · {label}")
+            ]
+            if r.period in new_counts:
+                changes += [(COUNT_LABELS[c], old_counts.get(c), new_counts[r.period].get(c)) for c in COUNT_IDS]
+            _log_changes(db, user, pap_id, office, changes, subject=f"Workload · {label}")
         for r in body.rows:
-            params = {"p": pap_id, "o": office, "period": r.period, "w": r.workload, "r": r.responded, "by": user.id}
-            if r.workload is None and r.responded is None:
+            old = existing.get(r.period)
+            counts = new_counts[r.period] if r.period in new_counts else (_json_counts(old.counts) if old else {})
+            params = {"p": pap_id, "o": office, "period": r.period, "w": r.workload, "r": r.responded, "by": user.id,
+                      "c": json.dumps(counts) if counts else None}
+            if r.workload is None and r.responded is None and not counts:
                 db.execute(text("DELETE FROM pap_workload WHERE pap_id = :p AND office = :o AND period = :period"), params)
             elif r.period in existing:
-                db.execute(text("UPDATE pap_workload SET workload = :w, responded = :r, updated_by = :by "
+                db.execute(text("UPDATE pap_workload SET workload = :w, responded = :r, counts = :c, updated_by = :by "
                                 "WHERE pap_id = :p AND office = :o AND period = :period"), params)
             else:
-                db.execute(text("INSERT INTO pap_workload (pap_id, office, period, workload, responded, updated_by) "
-                                "VALUES (:p, :o, :period, :w, :r, :by)"), params)
+                db.execute(text("INSERT INTO pap_workload (pap_id, office, period, workload, responded, counts, updated_by) "
+                                "VALUES (:p, :o, :period, :w, :r, :c, :by)"), params)
         db.commit()
     except Exception as e:
         db.rollback()
@@ -4135,10 +4232,15 @@ def _fa_data(db, year: int, pap_ids=None):
         pstmt = pstmt.bindparams(bindparam("ids", expanding=True))
     paps = {r.id: r for r in db.execute(pstmt, params).fetchall()}
     wl = {}
+    counts = {}
     if paps:
-        for r in db.execute(text("SELECT pap_id, office, period, workload FROM pap_workload WHERE pap_id IN :ids")
+        for r in db.execute(text("SELECT pap_id, office, period, workload, counts FROM pap_workload WHERE pap_id IN :ids")
                             .bindparams(bindparam("ids", expanding=True)), {"ids": list(paps)}).fetchall():
             wl[(r.pap_id, r.office, r.period)] = r.workload
+            c = _json_counts(r.counts)
+            if c:
+                counts[(r.pap_id, r.office, r.period)] = c
+    wl["_counts"] = counts
     return acts, subs, paps, wl
 
 def _score_activity(act, sub, settings, workload_total, today):
@@ -4282,6 +4384,45 @@ def _score_crops(act, sub, crops: dict, today, family: str = "crops"):
         out.update(group=family, output=act.fa_output.split(":", 1)[1], output_name=EST_OUTPUT_NAMES.get(act.fa_output))
     return out
 
+def _score_monthly(act, sub, pap, wl: dict, office: str, conf: dict, today):
+    """MISSI / PPS questionnaires for one month in one province or domain, from the counts
+    beside the workload: Timeliness = received by the cut-off ÷ workload × T points,
+    Quantity = received ÷ workload × QN points, Quality = good ÷ workload × QL points."""
+    period = _period_of(act.activity_type, act.quarter, act.month)
+    deadline = _to_date(sub.due_end) if sub and getattr(sub, "due_end", None) else _to_date(act.deadline)
+    tp, qnp, qlp = float(conf["t_points"]), float(conf["qn_points"]), float(conf["ql_points"])
+    w = None
+    if pap is not None and pap.workload_enabled:
+        w = wl.get((act.pap_id, office, "all" if pap.workload_uniform else period))
+    c = wl.get("_counts", {}).get((act.pap_id, office, period), {})
+    cut, rec, good = c.get("received_cutoff"), c.get("received"), c.get("good")
+    counts = {"workload": w, "received_cutoff": cut, "received": rec, "good": good}
+    t = {"due": _iso(deadline), "extension": None, "actual": None, "day_count": "calendar", "max": tp}
+    q = {"kind": "monthly", "max": qnp + qlp}
+    out = {"family": "monthly", "counts": counts, "max_total": tp + qnp + qlp, "total": None, "score": None,
+           "workload_on": bool(pap is not None and pap.workload_enabled)}
+    if w == 0:
+        band = "no workload this period (left out)"
+        t.update(status="pending", points=None, band=band)
+        q.update(status="pending", points=None, band=band)
+        return {**out, "timeliness": t, "quality": q, "no_workload": True}
+    if w is None or None in (cut, rec, good):
+        due_passed = bool(deadline and today > deadline)
+        missing = "workload" if w is None else "counts"
+        band = f"{missing} not entered yet" if due_passed else "not due yet"
+        t.update(status="pending", points=None, band=band)
+        q.update(status="pending", points=None, band=band)
+        return {**out, "timeliness": t, "quality": q, "overdue": due_passed}
+    t_pts, qn_pts, ql_pts = cut / w * tp, rec / w * qnp, good / w * qlp
+    t.update(status="rated", points=t_pts, band=f"{cut} of {w} received by the cut-off")
+    q.update(status="rated", points=qn_pts + ql_pts, band=f"{rec} received, {good} good, of {w}",
+             quantity={"status": "rated", "points": qn_pts, "max": qnp, "band": f"{rec} of {w} received"},
+             quality={"status": "rated", "points": ql_pts, "max": qlp, "band": f"{good} of {w} good"})
+    total = t_pts + qn_pts + ql_pts
+    full = tp + qnp + qlp
+    return {**out, "timeliness": t, "quality": q, "total": total, "score": total / full * 100 if full else None,
+            "parts": {"t": t_pts, "qn": qn_pts, "ql": ql_pts}}
+
 def _in_review(period: str, due, g: dict, year: int, period_filter) -> bool:
     """Whether a period counts in the review (mid-year: months up to the cut-off month,
     quarters ending by then, one-time deliverables due by the end of that month)."""
@@ -4312,6 +4453,7 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
     est_offices = list(dict.fromkeys(list(offices) + [d for d, p in DOMAIN_PARENT.items() if p in offices]))
     crops_conf = settings["establishment"]["crops"]
     multi_conf = settings["establishment"]["multi"]
+    monthly_conf = settings["establishment"]["monthly"]
 
     activities = {}
     rounds = {}   # (pap_id, period) -> {"NR": act, "DF": act}
@@ -4320,6 +4462,11 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
         if not a.rate_field_awards or a.monitoring_only:
             continue
         fam = _est_family(a.fa_output) if a.fa_category == "Establishment" else None
+        if fam == "monthly":
+            activities[a.id] = {o: _score_monthly(a, subs.get((a.id, o)), paps.get(a.pap_id), wl, o, monthly_conf, today)
+                                for o in est_offices}
+            est_acts.append(a)
+            continue
         if fam:
             conf = crops_conf if fam == "crops" else multi_conf
             activities[a.id] = {o: _score_crops(a, subs.get((a.id, o)), conf, today, fam) for o in est_offices}
@@ -4438,6 +4585,28 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
                                   "group": fam, "parts": parts, "weights_used": used, "missing": missing,
                                   "score": score, "unfinished": any(p["unfinished"] for p in parts),
                                   "status": "pending" if pending else "rated"})
+    # MISSI / PPS: each tagged month is a round (months with no workload are left out).
+    for a in sorted(est_acts, key=lambda x: order.get(_period_of(x.activity_type, x.quarter, x.month), 99)):
+        if _est_family(a.fa_output) != "monthly":
+            continue
+        period = _period_of(a.activity_type, a.quarter, a.month)
+        if not _in_review(period, _to_date(a.deadline), g, year, period_filter):
+            continue
+        covered = _pap_coverage(paps[a.pap_id].offices if a.pap_id in paps else None)
+        for o in est_offices:
+            if o not in covered:
+                continue
+            r = activities[a.id][o]
+            if r.get("no_workload"):
+                continue
+            parts, unfinished = r.get("parts"), False
+            if parts is None and r.get("overdue") and g.get("unfinished_rounds") == "zero":
+                parts, unfinished = {"t": 0.0, "qn": 0.0, "ql": 0.0}, True
+            est_rounds[o].append({"pap_id": a.pap_id, "activity_id": a.id, "period": period, "family": "monthly",
+                                  "month_points": parts, "workload": r["counts"]["workload"], "received": r["counts"]["received"],
+                                  "score": r["score"] if parts is not None and not unfinished else (0.0 if unfinished else None),
+                                  "unfinished": unfinished,
+                                  "status": "rated" if r["score"] is not None else ("unfinished" if unfinished else "pending")})
     for a in est_acts:
         if _est_family(a.fa_output) != "crops":
             continue
@@ -4458,10 +4627,33 @@ def _fa_compute(db, year: int, pap_ids=None, offices=None, period_filter=None):
                                   "score": score, "unfinished": unfinished,
                                   "status": "rated" if r["score"] is not None else ("unfinished" if unfinished else "pending")})
 
+    m_full = float(monthly_conf["t_points"]) + float(monthly_conf["qn_points"]) + float(monthly_conf["ql_points"])
+
+    def _monthly_score(rs):
+        """MISSI / PPS: Timeliness and Quality averaged over the scored months; Quantity from
+        the totals (received ÷ workload over those months)."""
+        scored = [r for r in rs if r["month_points"] is not None]
+        if not scored or not m_full:
+            return None
+        t = sum(r["month_points"]["t"] for r in scored) / len(scored)
+        ql = sum(r["month_points"]["ql"] for r in scored) / len(scored)
+        tw = sum(r["workload"] or 0 for r in scored)
+        tr = sum((r["received"] or 0) if not r["unfinished"] else 0 for r in scored)
+        qn = tr / tw * float(monthly_conf["qn_points"]) if tw else 0.0
+        return (t + qn + ql) / m_full * 100
+
     def _est_pap(o, pap_id):
         rs = [r for r in est_rounds.get(o, []) if r["pap_id"] == pap_id]
-        scores = [r["score"] for r in rs if r["score"] is not None]
-        return (sum(scores) / len(scores) if scores else None), len(scores), len(rs)
+        monthly = [r for r in rs if r["family"] == "monthly"]
+        others = [r["score"] for r in rs if r["family"] != "monthly" and r["score"] is not None]
+        n_monthly = sum(1 for r in monthly if r["month_points"] is not None)
+        m = _monthly_score(monthly)
+        if m is None:
+            score = sum(others) / len(others) if others else None
+        else:
+            # A PAP mixing families: the monthly score counts once per scored month.
+            score = (m * n_monthly + sum(others)) / (n_monthly + len(others))
+        return score, len(others) + n_monthly, len(rs)
 
     def _hh_pap(o, pap_id):
         n_total = sum(1 for r in round_out.get(o, []) if r["pap_id"] == pap_id)

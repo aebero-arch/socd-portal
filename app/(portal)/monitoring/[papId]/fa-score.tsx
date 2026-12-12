@@ -19,9 +19,12 @@ function summary(kind: "timeliness" | "quality", r: FaTimeliness | FaQuality): s
   if (r.status === "not_submitted") return `${pts(r.points, r.max)}: not submitted`;
   if (kind === "timeliness") {
     const t = r as FaTimeliness;
-    return `${pts(t.points, t.max)}: ${t.band} (due ${date(t.extension ?? t.due)}, submitted ${date(t.actual)})`;
+    return `${pts(t.points, t.max)}: ${t.band} (due ${date(t.extension ?? t.due)}${t.actual ? `, submitted ${date(t.actual)}` : ""})`;
   }
   const q = r as FaQuality;
+  if (q.kind === "monthly") {
+    return `${pts(q.points, q.max)}: ${q.band}`;
+  }
   if (q.kind === "crops") {
     return `${pts(q.points, q.max)}: documents ${pts(q.quantity?.points, q.quantity?.max)}, standards ${pts(q.standards?.points, q.standards?.max)} (${q.band})`;
   }
@@ -56,7 +59,7 @@ export function FaPointsCell({
       score.status === "no_rules"
         ? `Rules for ${score.category} are not set up yet`
         : score.category === "Establishment"
-        ? "Choose this deliverable's scoring family (Crops rubric, or an LPS:E / LaPAD output) in PAP Configuration to rate it"
+        ? "Choose this deliverable's scoring family (Crops rubric, MISSI / PPS, or an LPS:E / LaPAD output) in PAP Configuration to rate it"
         : "Tag this deliverable as Narrative Report or Data Files to rate it";
     return (
       <span className="text-xs text-ink-400/40" title={title}>
@@ -130,6 +133,9 @@ export function FaBreakdownDialog({
   const score = scores.activities[activity.id]?.[office];
   const decimals = scores.settings.decimals;
   if (!score || "status" in score) return null;
+  if (score.family === "monthly") {
+    return <MonthlyBreakdown activity={activity} office={office} score={score} scores={scores} year={year} onClose={onClose} />;
+  }
   if (score.family === "crops" || score.family === "multi") {
     return <CropsBreakdown activity={activity} office={office} score={score} scores={scores} year={year} onClose={onClose} />;
   }
@@ -419,6 +425,123 @@ function CropsBreakdown({
               {pap.weight != null ? `; weight ${fmtNum(pap.weight)} in Establishment` : pap.included === false ? "; not included in Establishment yet" : ""})
             </span>
           </section>
+        )}
+
+        <Link
+          href={`/ratings/how?year=${year}`}
+          className="inline-flex items-center gap-1.5 text-xs font-mono text-ink-400 hover:text-accent"
+        >
+          <BookOpen size={13} /> How ratings are computed
+        </Link>
+      </div>
+    </Dialog>
+  );
+}
+
+/** MISSI / PPS for one month in one province or domain, and how the PAP's months combine. */
+function MonthlyBreakdown({
+  activity,
+  office,
+  score,
+  scores,
+  year,
+  onClose,
+}: {
+  activity: PapActivity;
+  office: string;
+  score: Extract<FaActivityScore, { timeliness: FaTimeliness }>;
+  scores: PapFaScores;
+  year: number;
+  onClose: () => void;
+}) {
+  const decimals = scores.settings.decimals;
+  const { timeliness: t, quality: q } = score;
+  const c = score.counts;
+  const pap = scores.est_paps?.[office] ?? null;
+  const months = (scores.est_rounds?.[office] ?? []).filter((r) => r.family === "monthly" && r.pap_id === activity.pap_id);
+  const scored = months.filter((r) => r.month_points);
+  const tMax = t.max ?? 0;
+  const qnMax = q.quantity?.max ?? 0;
+  const qlMax = q.quality?.max ?? 0;
+  const full = tMax + qnMax + qlMax;
+  const share = (n: number | null | undefined, max: number) =>
+    c?.workload && n != null ? `${n} ÷ ${c.workload} × ${fmtNum(max)} = ${fmtNum((n / c.workload) * max, decimals)}` : "—";
+  const avg = (k: "t" | "ql") => (scored.length ? scored.reduce((x, r) => x + (r.month_points?.[k] ?? 0), 0) / scored.length : null);
+  const totW = scored.reduce((x, r) => x + (r.workload ?? 0), 0);
+  const totR = scored.reduce((x, r) => x + (r.unfinished ? 0 : r.received ?? 0), 0);
+  return (
+    <Dialog title={`${activity.output_deliverable} · ${office}`} onClose={onClose} size="lg">
+      <div className="space-y-5">
+        <p className="text-xs text-ink-400">
+          Establishment · MISSI / PPS: shares of the month&apos;s workload, from the counts in the Workload panel. The due
+          date is the month&apos;s cut-off.
+        </p>
+        {score.no_workload ? (
+          <p className="text-sm text-ink-700">This month&apos;s workload is 0, so it is left out of the PAP&apos;s score.</p>
+        ) : t.status !== "rated" ? (
+          <p className="text-sm text-ink-700">
+            {score.workload_on === false
+              ? "Workload is off for this PAP. Turn it on, with the counts Received by cut-off, Received and Good, in Rating Settings → General → Workload."
+              : `Not scored yet: ${t.band}. Enter the workload and the counts in the Workload panel above the table.`}
+          </p>
+        ) : (
+          <section>
+            <Row label="Workload">{c?.workload ?? "—"}</Row>
+            <Row label="Timeliness">
+              {share(c?.received_cutoff, tMax)} <span className="text-ink-400">(received by the cut-off, {date(t.due)})</span>
+            </Row>
+            <Row label="Quantity">{share(c?.received, qnMax)} <span className="text-ink-400">(received)</span></Row>
+            <Row label="Quality">{share(c?.good, qlMax)} <span className="text-ink-400">(good questionnaires)</span></Row>
+            <p className="mt-2 rounded-md border border-border bg-surface px-3 py-2 text-sm">
+              Month score = {fmtNum(score.total, decimals)} ÷ {fmtNum(full)} × 100 ={" "}
+              <span className="font-mono font-semibold">{fmtNum(score.score, decimals)}%</span>
+            </p>
+          </section>
+        )}
+
+        {months.length > 0 && (
+          <section>
+            <h3 className="text-xs font-mono uppercase tracking-wider text-ink-400 mb-1">{`Months counted (${office})`}</h3>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-[10px] font-mono uppercase tracking-wider text-ink-400 border-b border-border">
+                  <th className="py-1 font-medium">Month</th>
+                  <th className="py-1 font-medium text-right">Workload</th>
+                  <th className="py-1 font-medium text-right">Received</th>
+                  <th className="py-1 font-medium text-right">Timeliness</th>
+                  <th className="py-1 font-medium text-right">Quality</th>
+                </tr>
+              </thead>
+              <tbody>
+                {months.map((r) => (
+                  <tr key={r.activity_id} className={`border-b border-border/50 ${r.activity_id === activity.id ? "bg-accent-50/40" : ""}`}>
+                    <td className="py-1">
+                      {periodLabel(r.period)}
+                      {r.unfinished && <span className="ml-1 text-[11px] text-amber-700">(no figures: counts as 0)</span>}
+                    </td>
+                    <td className="py-1 text-right font-mono">{r.workload ?? "—"}</td>
+                    <td className="py-1 text-right font-mono">{r.unfinished ? "—" : r.received ?? "—"}</td>
+                    <td className="py-1 text-right font-mono">{r.month_points ? fmtNum(r.month_points.t, decimals) : "…"}</td>
+                    <td className="py-1 text-right font-mono">{r.month_points ? fmtNum(r.month_points.ql, decimals) : "…"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {scored.length > 0 && (
+              <p className="mt-2 text-sm text-ink">
+                {`PAP score = (average Timeliness ${fmtNum(avg("t"), decimals)} + Quantity ${totR} ÷ ${totW} × ${fmtNum(qnMax)} = ${fmtNum(totW ? (totR / totW) * qnMax : 0, decimals)} + average Quality ${fmtNum(avg("ql"), decimals)}) ÷ ${fmtNum(full)} × 100 = `}
+                <span className="font-mono font-semibold">{pap?.score == null ? "not yet" : `${fmtNum(pap.score, decimals)}%`}</span>
+              </p>
+            )}
+          </section>
+        )}
+
+        {pap && (
+          <p className="text-xs text-ink-400">
+            {`${pap.pap_name}: ${pap.rounds_rated} of ${pap.rounds_total} months scored`}
+            {pap.domains ? "; Davao del Sur and Davao City averaged" : ""}
+            {pap.weight != null ? `; weight ${fmtNum(pap.weight)} in Establishment` : pap.included === false ? "; not included in Establishment yet" : ""}.
+          </p>
         )}
 
         <Link

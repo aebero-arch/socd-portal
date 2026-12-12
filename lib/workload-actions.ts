@@ -60,7 +60,7 @@ export async function getPapWorkload(papId: string): Promise<PapWorkload | null>
 export async function savePapWorkload(
   papId: string,
   office: string,
-  rows: { period: string; workload: number | null; responded: number | null }[]
+  rows: { period: string; workload: number | null; responded: number | null; counts?: Record<string, number | null> }[]
 ): Promise<{ success: boolean; error?: string; data?: PapWorkload }> {
   try {
     const res = await fetch(`${backendUrl}/api/paps/${papId}/workload/${encodeURIComponent(office)}`, {

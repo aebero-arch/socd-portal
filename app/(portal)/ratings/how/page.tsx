@@ -222,8 +222,9 @@ function Explained({ year, info }: { year: number; info: NonNullable<Awaited<Ret
 
       {info.settings.establishment?.crops && <CropsExplained crops={info.settings.establishment.crops} />}
       {info.settings.establishment?.multi && <MultiExplained multi={info.settings.establishment.multi} />}
+      {info.settings.establishment?.monthly && <MonthlyExplained m={info.settings.establishment.monthly} />}
 
-      <Section n={7} title="Overall Field Awards rating (per province)">
+      <Section n={8} title="Overall Field Awards rating (per province)">
         <Formula>
           Overall % = Σ (category rating × category weight) ÷ Σ weights of the categories that have a rating
         </Formula>
@@ -245,12 +246,12 @@ function Explained({ year, info }: { year: number; info: NonNullable<Awaited<Ret
         </table>
       </Section>
 
-      <Section n={8} title="Focal persons">
+      <Section n={9} title="Focal persons">
         <Formula>Focal person % = average of the scores of the PAPs they handle in their province (equal weights, Household and Establishment)</Formula>
         <p>Only main provincial focal persons are rated, not alternates. Regional focal persons will have their own rating.</p>
       </Section>
 
-      <Section n={9} title="Review periods">
+      <Section n={10} title="Review periods">
         <p>
           <strong>Mid-year</strong> covers January to {MONTHS[cutoff - 1]}: monthly rounds up to {MONTHS[cutoff - 1]},
           quarterly rounds whose quarter ends by then, and one-time deliverables due by the end of {MONTHS[cutoff - 1]}.{" "}
@@ -339,6 +340,27 @@ function MultiExplained({ multi }: { multi: MultiSettings }) {
         unticks one; documents count as all.
       </p>
       <Formula>PAP % = average of its quarter rounds · Davao del Sur % = (Davao del Sur + Davao City) ÷ 2</Formula>
+    </Section>
+  );
+}
+
+/** Establishment, MISSI and PPS: shares of each month's workload. */
+function MonthlyExplained({ m }: { m: { t_points: number; qn_points: number; ql_points: number } }) {
+  const full = m.t_points + m.qn_points + m.ql_points;
+  return (
+    <Section n={7} title="Establishment: MISSI and PPS (monthly questionnaires)">
+      <p>
+        Monthly deliverables tagged Establishment → MISSI / PPS questionnaires; each month&apos;s due date is its cut-off.
+        The province enters the month&apos;s workload and the counts received by the cut-off, received, and good (MISSI:
+        has the value of production and/or net sales; PPS: has a price for each commodity) in the PAP&apos;s Workload panel.
+      </p>
+      <Formula>
+        {`Month: Timeliness = by cut-off ÷ workload × ${fmtNum(m.t_points)} · Quantity = received ÷ workload × ${fmtNum(m.qn_points)} · Quality = good ÷ workload × ${fmtNum(m.ql_points)}`}
+      </Formula>
+      <Formula>
+        {`PAP % = (average Timeliness + Σ received ÷ Σ workload × ${fmtNum(m.qn_points)} + average Quality) ÷ ${fmtNum(full)} × 100`}
+      </Formula>
+      <p>Averages and totals are over the months scored in the review period; a month with no workload is left out.</p>
     </Section>
   );
 }

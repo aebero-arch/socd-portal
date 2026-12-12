@@ -63,7 +63,7 @@ province in the ratings; its focal persons are rated on Davao City's scores.
    (ASPBI, STEP, CFS use provincial deadlines set at training). Logged in the change history.
 4. **Early-aware timeliness**: signed calendar days from the due date (negative = early); extension date
    replaces the due date when set.
-5. **Counts table per PAP and period** (to build in E4): the Workload panel grows configurable columns
+5. **Counts table per PAP and period** (✅ built in E4): the Workload panel grows configurable columns
    (received by cut-off, received, good, errors, referrals in/out, …) entered once per period.
 6. **Establishment PAPs and weights** in Rating Settings (Include + weight; "Fill from 2026 PO weights"
    matches PAP names).
@@ -90,10 +90,12 @@ province in the ratings; its focal persons are rated on Davao City's scores.
 - T (25) = (qnrs received at PO by provincial deadline + additional workload) ÷ original workload × 25.
 - QL (25) per sector = [1 − (improperly corrected primary + insufficiently explained secondary errors) ÷ total primary + secondary errors] × 25; province QL = average over sectors (ASPBI 18 sectors; STEP 13 sections: C, G, H, I, J, K, L, M, N, P, Q, R, S).
 
-**B. MISSI / PPS**
+**B. MISSI / PPS** — ✅ E4 built and tested
 - T (35) = qnrs received by cut-off ÷ total workload × 35. QN (30) = qnrs received ÷ total workload × 30.
 - QL (35) = good qnrs ÷ total workload × 35 (MISSI good = has value of production and/or net sales; PPS good = a price for each commodity).
 - T and QL computed monthly; Jan–Dec summed ÷ 12.
+- As built: each month's T and QL are averaged over the months scored, and QN = Σ received ÷ Σ workload × 30 over those months
+  (the manual averages only T and QL). Months with workload 0 are left out; the deliverable's due date is the month's cut-off.
 - Cut-offs 2026 — MISSI: 26 Jan, 26 Feb, 26 Mar, 27 Apr, 26 May, 26 Jun, 27 Jul, 26 Aug, 25 Sep, 26 Oct, 26 Nov, 23 Dec. PPS: 22 Jan, 23 Feb, 23 Mar, 22 Apr, 22 May, 22 Jun, 22 Jul, 20 Aug, 22 Sep, 22 Oct, 23 Nov, 22 Dec.
 
 **C. QSPBI** (per quarter)
@@ -177,8 +179,8 @@ province in the ratings; its focal persons are rated on Davao City's scores.
 | E1 | Groundwork: coverage, Davao City, province due dates, Establishment weights | ✅ built, tested |
 | E2 | Family E crops rubric (+ Davao City focal persons, DdS averaging incl. Household) | ✅ built, tested |
 | E3 | Family F: LPS:E, LaPAD (outputs grouped per quarter, output weights) | ✅ built, tested |
-| E4 | Counts table (configurable Workload columns) + Family B: MISSI, PPS | next |
-| E5 | Family A: ASPBI, STEP | |
+| E4 | Counts table (configurable Workload columns) + Family B: MISSI, PPS | ✅ built, tested |
+| E5 | Family A: ASPBI, STEP | next |
 | E6 | Families H, I, J: IMTS, DTS, BP | |
 | E7 | Families C, G: QSPBI, CFS | |
 | E8 | Family D: Price Surveys | |
@@ -203,5 +205,13 @@ province in the ratings; its focal persons are rated on Davao City's scores.
   One deliverable per output per period (`_check_one_output`). Frontend: `EST_MULTI`, `estFamily` in `lib/types.ts`; grouped
   tag picker; `CropsBreakdown` shows the quarter's round table; Rating Settings → Establishment → LPS:E and LaPAD
   (`CropsEditor` reused + `OutputWeightsEditor`); How page section 6.
+- E4 (counts + monthly): `COUNT_COLUMNS` catalogue (`received_cutoff`, `received`, `good`, each with its limits),
+  `paps.count_columns` (JSON ids, set in Rating Settings → General → Workload), `pap_workload.counts` (JSON per period,
+  saved through `PUT /api/paps/{id}/workload/{office}` under the "workload" permission; logged by count label).
+  Tag `fa_output = "QNR"` (MISSI / PPS questionnaires, `_est_family` → "monthly"); settings `establishment.monthly`
+  (`t_points`, `qn_points`, `ql_points`); `_score_monthly`; monthly `est_rounds` carry `month_points`, `workload`, `received`;
+  `_est_pap` → `_monthly_score` (T, QL averaged; QN from totals). Frontend: `workload-panel.tsx` count columns,
+  `workload-section.tsx` checkboxes, `MonthlyBreakdown` in `fa-score.tsx`, `MonthlyEditor` in Rating Settings, How page §7.
+  Later families add their counts to `COUNT_COLUMNS` (and to `COUNT_LIMITS` in the panel).
 - New families should follow the same pattern: tag with a family code in `fa_output`, settings under
   `establishment.<family>`, a `_score_<family>` function, rounds into `est_rounds`.

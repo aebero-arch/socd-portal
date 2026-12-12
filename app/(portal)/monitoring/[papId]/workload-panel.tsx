@@ -10,20 +10,29 @@ import type { PapWorkload } from "@/lib/types";
 const inputCls =
   "w-24 rounded-md border border-border bg-background px-2 py-1 text-sm text-right font-mono text-ink focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50";
 
-type Draft = Record<string, { workload: string; responded: string }>;
+type Draft = Record<string, { workload: string; responded: string; counts: Record<string, string> }>;
 
 function draftFrom(data: PapWorkload, office: string): Draft {
   const d: Draft = {};
   const keys = [...(data.settings.uniform ? ["all"] : []), ...data.periods];
+  const cols = data.settings.count_columns ?? [];
   for (const k of keys) {
     const row = data.rows.find((r) => r.office === office && r.period === k);
     d[k] = {
       workload: row?.workload != null ? String(row.workload) : "",
       responded: row?.responded != null ? String(row.responded) : "",
+      counts: Object.fromEntries(cols.map((c) => [c, row?.counts?.[c] != null ? String(row.counts[c]) : ""])),
     };
   }
   return d;
 }
+
+/** What each count can't exceed (the API checks the same). */
+const COUNT_LIMITS: Record<string, string[]> = {
+  received_cutoff: ["received", "workload"],
+  received: ["workload"],
+  good: ["received", "workload"],
+};
 
 const toNum = (v: string) => (v.trim() === "" ? null : Number(v));
 const isWhole = (v: string) => v.trim() === "" || /^\d+$/.test(v.trim());
@@ -56,9 +65,15 @@ export default function WorkloadPanel({
   const uniform = data.settings.uniform;
   const label = data.settings.sample_label;
   const dirty = JSON.stringify(draft) !== savedJson;
+  const countCols = (data.settings.count_columns ?? []).map(
+    (id) => data.count_columns?.find((c) => c.id === id) ?? { id, label: id }
+  );
+  const countLabel = (id: string) => countCols.find((c) => c.id === id)?.label.toLowerCase() ?? id;
 
   const set = (k: string, field: "workload" | "responded", v: string) =>
     setDraft((d) => ({ ...d, [k]: { ...d[k], [field]: v } }));
+  const setCount = (k: string, col: string, v: string) =>
+    setDraft((d) => ({ ...d, [k]: { ...d[k], counts: { ...d[k].counts, [col]: v } } }));
 
   // Figures as typed, for the rate column and checks before saving.
   const workloadOf = (period: string) => toNum(draft[uniform ? "all" : period]?.workload ?? "");
@@ -82,8 +97,22 @@ export default function WorkloadPanel({
 
   async function save() {
     const entries = Object.entries(draft);
-    if (entries.some(([, v]) => !isWhole(v.workload) || !isWhole(v.responded))) {
+    if (entries.some(([, v]) => !isWhole(v.workload) || !isWhole(v.responded) || Object.values(v.counts).some((c) => !isWhole(c)))) {
       return status.fail("Use whole numbers of 0 or more.");
+    }
+    for (const p of data.periods) {
+      const values: Record<string, number | null> = { workload: workloadOf(p) };
+      for (const c of countCols) values[c.id] = toNum(draft[p]?.counts[c.id] ?? "");
+      for (const c of countCols) {
+        const v = values[c.id];
+        for (const cap of v == null ? [] : COUNT_LIMITS[c.id] ?? []) {
+          const limit = values[cap];
+          if (limit != null && v! > limit) {
+            const capName = cap === "workload" ? "the workload" : countLabel(cap);
+            return status.fail(`${periodLabel(p)}: ${c.label.toLowerCase()} (${v}) can't be more than ${capName} (${limit}).`);
+          }
+        }
+      }
     }
     for (const p of data.periods) {
       const w = workloadOf(p);
@@ -96,6 +125,9 @@ export default function WorkloadPanel({
       period,
       workload: period === "all" || !uniform ? toNum(v.workload) : null,
       responded: period === "all" ? null : toNum(v.responded),
+      ...(period !== "all" && countCols.length
+        ? { counts: Object.fromEntries(countCols.map((c) => [c.id, toNum(v.counts[c.id] ?? "")])) }
+        : {}),
     }));
     const res = await status.run(() => savePapWorkload(data.pap_id, office, rows), "Could not save the workload.");
     if (res?.data) {
@@ -154,6 +186,11 @@ export default function WorkloadPanel({
                       {!uniform && <th className="py-1.5 px-3 font-medium text-right">Workload</th>}
                       <th className="py-1.5 px-3 font-medium text-right">Responded</th>
                       <th className="py-1.5 pl-3 font-medium text-right">Response rate</th>
+                      {countCols.map((c) => (
+                        <th key={c.id} className="py-1.5 pl-3 font-medium text-right whitespace-nowrap">
+                          {c.label}
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
@@ -191,6 +228,20 @@ export default function WorkloadPanel({
                           <td className="py-1.5 pl-3 text-right font-mono text-xs">
                             {rate != null ? `${rate}%` : <span className="text-ink-400/50">—</span>}
                           </td>
+                          {countCols.map((c) => (
+                            <td key={c.id} className="py-1.5 pl-3 text-right">
+                              <input
+                                type="number"
+                                min={0}
+                                step={1}
+                                aria-label={`${periodLabel(p)} ${c.label.toLowerCase()}`}
+                                className={inputCls}
+                                value={draft[p]?.counts[c.id] ?? ""}
+                                disabled={disabled}
+                                onChange={(e) => setCount(p, c.id, e.target.value)}
+                              />
+                            </td>
+                          ))}
                         </tr>
                       );
                     })}

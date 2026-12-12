@@ -209,13 +209,18 @@ edit form show that rate instead of a typed one. Who may enter the figures follo
 the "workload" row of the permissions grid (PSO only for their own province);
 responded can't exceed the workload; a locked year refuses changes.
 
+Each PAP can also turn on **counts per period** (Received by cut-off, Received,
+Good). They appear as extra columns in the Workload panel and feed the
+Establishment MISSI / PPS rating: a month scores received by the cut-off,
+received and good as shares of its workload.
+
 ### Rating Settings and the year lock
 
 Rating Settings has six tabs: **General** (every category: permissions, decimals,
 100% cap, PCW switch and province classes, category weights for the overall
 rating, the mid-year cut-off month, unfinished rounds at review time, the
 extension cap, holidays, workload per PAP), **Household** (its scales, topics,
-error bands, missing-output rule and PAP weights), **Establishment** (PAPs and weights, the crops rubric, and the LPS:E / LaPAD rubric with output weights), and **Agri**,
+error bands, missing-output rule and PAP weights), **Establishment** (PAPs and weights, the crops rubric, MISSI / PPS points, and the LPS:E / LaPAD rubric with output weights), and **Agri**,
 **Censuses** and **CBMS**, which wait for their rules. `?tab=household` opens a tab.
 
 **PAP Configuration → Rating Settings** holds, per year, how ratings are counted:

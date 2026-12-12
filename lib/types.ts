@@ -167,15 +167,17 @@ export type EstMultiFamily = keyof typeof EST_MULTI;
 /** An Establishment deliverable is tagged with its scoring family (and, for LPS:E / LaPAD, its output). */
 export const EST_OUTPUTS: { id: string; label: string; group: string; short: string }[] = [
   { id: "CROPS", label: "Crops rubric", group: "Crops rubric", short: "Crops" },
+  { id: "QNR", label: "MISSI / PPS questionnaires", group: "MISSI / PPS", short: "MISSI/PPS" },
   ...(Object.entries(EST_MULTI) as [EstMultiFamily, (typeof EST_MULTI)[EstMultiFamily]][]).flatMap(([fam, info]) =>
     info.outputs.map((o) => ({ id: `${fam}:${o.code}`, label: `${info.name} · ${o.name}`, group: info.name, short: `${info.name} ${o.code}` }))
   ),
 ];
 export type FaOutput = (typeof FA_OUTPUTS)[number]["id"] | string;
 
-/** "crops", "LPS" or "LPD" for an Establishment tag; null if untagged. */
-export function estFamily(tag: string | null | undefined): "crops" | EstMultiFamily | null {
+/** "crops", "monthly", "LPS" or "LPD" for an Establishment tag; null if untagged. */
+export function estFamily(tag: string | null | undefined): "crops" | "monthly" | EstMultiFamily | null {
   if (tag === "CROPS") return "crops";
+  if (tag === "QNR") return "monthly";
   const fam = (tag ?? "").split(":")[0];
   return (tag ?? "").includes(":") && fam in EST_MULTI ? (fam as EstMultiFamily) : null;
 }
@@ -186,8 +188,9 @@ export function matchEstOutput(value: string | null | undefined): FaOutput | nul
   const wanted = norm(value ?? "");
   if (!wanted) return null;
   if (wanted === "crops" || wanted === "crops rubric") return "CROPS";
+  if (["qnr", "missi / pps", "missi/pps", "missi / pps questionnaires", "monthly questionnaires"].includes(wanted)) return "QNR";
   for (const o of EST_OUTPUTS) {
-    if (o.id === "CROPS") continue;
+    if (!o.id.includes(":")) continue;
     const [fam, code] = o.id.split(":");
     const info = EST_MULTI[fam as EstMultiFamily];
     const name = info.outputs.find((x) => x.code === code)?.name ?? code;
@@ -256,13 +259,28 @@ export type RatingRoundsInfo = { year: number; rounds: RatingRound[]; paps: FaPa
 // ── Workload ─────────────────────────────────────────────────────────────────
 /** Per PAP: whether workload is tracked, whether it is the same every period, and
  *  what a sample is called ("households", "establishments", ...). */
-export type WorkloadSettings = { enabled: boolean; uniform: boolean; sample_label: string };
+export type WorkloadSettings = {
+  enabled: boolean;
+  uniform: boolean;
+  sample_label: string;
+  /** Count columns entered per period beside the workload (ids from the catalogue). */
+  count_columns: string[];
+};
+
+/** A count a province may enter per period beside the workload (e.g. Received by cut-off). */
+export type CountColumn = { id: string; label: string };
 
 export type PapWorkloadSetting = WorkloadSettings & { pap_id: string; pap_name: string };
-export type WorkloadSettingsInfo = { year: number; locked: boolean; paps: PapWorkloadSetting[] };
+export type WorkloadSettingsInfo = { year: number; locked: boolean; paps: PapWorkloadSetting[]; count_columns: CountColumn[] };
 
 /** One province's figures for one period, or for "all" periods (uniform workload). */
-export type WorkloadRow = { office: string; period: string; workload: number | null; responded: number | null };
+export type WorkloadRow = {
+  office: string;
+  period: string;
+  workload: number | null;
+  responded: number | null;
+  counts?: Record<string, number>;
+};
 
 export type PapWorkload = {
   pap_id: string;
@@ -270,6 +288,7 @@ export type PapWorkload = {
   /** The PAP's periods in calendar order: months, Q1–Q4, "one-time". */
   periods: string[];
   rows: WorkloadRow[];
+  count_columns: CountColumn[];
 };
 
 /** The period an activity belongs to: its month, its quarter, or "one-time". */
@@ -534,6 +553,8 @@ export type RatingSettings = {
     crops: CropsSettings;
     /** LPS:E and LaPAD share one rubric; output weights per family. */
     multi: MultiSettings;
+    /** MISSI / PPS: points for Timeliness (by cut-off), Quantity (received) and Quality (good). */
+    monthly: { t_points: number; qn_points: number; ql_points: number };
   };
   /** Who may edit each input besides SuperAdmin, who always may. */
   /** head: the head of a PSO office, for their own province, even where PSO is off. */
@@ -573,7 +594,7 @@ export const PERMISSION_ROWS: { key: PermissionKey; label: string }[] = [
   { key: "nr_topics", label: "Narrative report topics covered" },
   { key: "error_rate", label: "Data file error rate (or households with errors)" },
   { key: "extension", label: "Approved extension date" },
-  { key: "workload", label: "Workload and samples responded" },
+  { key: "workload", label: "Workload, samples responded and counts" },
   { key: "est_quantity", label: "Establishment: documents submitted" },
   { key: "est_standards", label: "Establishment: standards met" },
 ];
@@ -621,12 +642,14 @@ export type FaTimeliness = {
 export type FaQuality = {
   status: FaStatus;
   points: number | null;
-  kind: "topics" | "errors" | "crops";
+  kind: "topics" | "errors" | "crops" | "monthly";
   band: string;
   /** Most points this component can give (Household: 5). */
   max?: number;
   /** Crops rubric: the two parts of quality. */
   quantity?: { status: FaStatus; points: number | null; max: number; band: string; choice?: "all" | "half" | "less"; default?: boolean };
+  /** MISSI / PPS: the good-questionnaires part of quality. */
+  quality?: { status: FaStatus; points: number | null; max: number; band: string };
   standards?: {
     status: FaStatus;
     points: number | null;
@@ -654,7 +677,12 @@ export type FaActivityScore =
       timeliness: FaTimeliness;
       quality: FaQuality;
       /** Establishment scoring family; absent for Household. */
-      family?: "crops" | "multi";
+      family?: "crops" | "multi" | "monthly";
+      /** MISSI / PPS: the month's figures. */
+      counts?: { workload: number | null; received_cutoff: number | null; received: number | null; good: number | null };
+      workload_on?: boolean;
+      /** MISSI / PPS: the month has no workload, so it is left out. */
+      no_workload?: boolean;
       /** Multi-output family: which family and output this deliverable is. */
       group?: EstMultiFamily;
       output?: string;
@@ -672,11 +700,16 @@ export type FaEstRound = {
   pap_id: string;
   activity_id: string;
   period: string;
-  family: "crops" | "multi";
+  family: "crops" | "multi" | "monthly";
+  /** MISSI / PPS month: its points (null until scored), workload and received. */
+  workload?: number | null;
+  received?: number | null;
   /** Multi-output round: its outputs (weights re-scaled over the outputs it has). */
   group?: EstMultiFamily;
   activity_ids?: string[];
   parts?: { activity_id: string; output: string; name: string; weight: number; score: number | null; unfinished: boolean }[];
+  /** MISSI / PPS month: Timeliness, Quantity and Quality points (null until scored). */
+  month_points?: { t: number; qn: number; ql: number } | null;
   weights_used?: number;
   /** Outputs with a weight that have no deliverable this period (left out, weights re-scaled). */
   missing?: string[];

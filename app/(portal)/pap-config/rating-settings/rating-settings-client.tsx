@@ -371,6 +371,34 @@ function CropsEditor({
   );
 }
 
+type MonthlyPoints = RatingSettings["establishment"]["monthly"];
+
+/** MISSI / PPS: points for each part, as shares of the month's workload. */
+function MonthlyEditor({ monthly, onChange, disabled }: { monthly: MonthlyPoints; onChange: (m: MonthlyPoints) => void; disabled: boolean }) {
+  const total = monthly.t_points + monthly.qn_points + monthly.ql_points;
+  const rows: [keyof MonthlyPoints, string, string][] = [
+    ["t_points", "Timeliness", "received by the cut-off ÷ workload"],
+    ["qn_points", "Quantity", "received ÷ workload"],
+    ["ql_points", "Quality", "good questionnaires ÷ workload"],
+  ];
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-ink-400">
+        {`For monthly deliverables tagged Establishment → MISSI / PPS questionnaires; the due date is the month's cut-off. The province enters the workload and the counts Received by cut-off, Received and Good in the PAP's Workload panel (turn them on in General → Workload). Month score = (Timeliness + Quantity + Quality) ÷ ${Number.isNaN(total) ? "…" : total} × 100. A PAP's Timeliness and Quality are averaged over its months; Quantity uses the year's totals. Months with no workload are left out.`}
+      </p>
+      <div className="space-y-1.5">
+        {rows.map(([key, name, how]) => (
+          <label key={key} className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="w-24 text-ink-700">{name}</span>
+            <Num label={`MISSI / PPS ${name} points`} value={monthly[key]} min={0} max={100} disabled={disabled} onChange={(v) => onChange({ ...monthly, [key]: v })} />
+            <span className="text-xs text-ink-400">{`points × ${how}`}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** LPS:E and LaPAD output weights: one weight per output; a round re-scales them over the outputs it has. */
 function OutputWeightsEditor({
   multi,
@@ -441,6 +469,12 @@ function problems(s: RatingSettings): string[] {
       out.push("Crops rubric timeliness: list the bands from earliest to latest, each different.");
     }
     if (crops.standards.some((t) => !t.trim())) out.push("Every crops rubric standard needs a name.");
+  }
+  const monthly = s.establishment?.monthly;
+  if (monthly) {
+    const m = [monthly.t_points, monthly.qn_points, monthly.ql_points];
+    if (nums(m)) out.push("MISSI / PPS: fill in every number.");
+    else if (m.reduce((a, b) => a + b, 0) <= 0) out.push("MISSI / PPS: give at least one part some points.");
   }
   const multi = s.establishment?.multi;
   if (multi) {
@@ -551,6 +585,8 @@ export default function RatingSettingsClient({
     setSettings((s) => ({ ...s, household: { ...s.household, ...patch } }));
   const setCrops = (crops: CropsSettings) =>
     setSettings((s) => ({ ...s, establishment: { ...s.establishment, crops } }));
+  const setMonthly = (monthly: MonthlyPoints) =>
+    setSettings((s) => ({ ...s, establishment: { ...s.establishment, monthly } }));
   const setMulti = (multi: MultiSettings) =>
     setSettings((s) => ({ ...s, establishment: { ...s.establishment, multi } }));
 
@@ -1116,6 +1152,11 @@ export default function RatingSettingsClient({
             <CropsEditor crops={settings.establishment.crops} onChange={setCrops} disabled={disabled} />
           </Section>
         )}
+        {settings.establishment?.monthly && (
+          <Section title="MISSI and PPS (monthly questionnaires)" lead="Saved with the button at the bottom right, like the other settings on this page.">
+            <MonthlyEditor monthly={settings.establishment.monthly} onChange={setMonthly} disabled={disabled} />
+          </Section>
+        )}
         {settings.establishment?.multi && (
           <Section title="LPS:E and LaPAD (outputs per quarter)" lead="Saved with the button at the bottom right, like the other settings on this page.">
             <div className="space-y-6">
@@ -1133,8 +1174,8 @@ export default function RatingSettingsClient({
           </Section>
         )}
         <div className="rounded-xl border border-dashed border-border bg-surface px-5 py-6 text-center text-sm text-ink-400">
-          More scoring families come one at a time: MISSI/PPS next, then ASPBI/STEP, the administrative data, QSPBI, CFS
-          and price surveys.
+          More scoring families come one at a time: ASPBI/STEP next, then the administrative data, QSPBI, CFS and price
+          surveys.
         </div>
       </div>
 

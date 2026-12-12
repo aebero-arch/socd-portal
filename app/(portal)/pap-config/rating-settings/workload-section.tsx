@@ -10,7 +10,7 @@ const inputCls =
   "rounded-md border border-border bg-background px-2 py-1 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50";
 
 const snapshot = (ps: PapWorkloadSetting[]) =>
-  JSON.stringify(ps.map((p) => [p.pap_id, p.enabled, p.uniform, p.sample_label.trim()]));
+  JSON.stringify(ps.map((p) => [p.pap_id, p.enabled, p.uniform, p.sample_label.trim(), [...p.count_columns].sort()]));
 
 /**
  * Which PAPs track workload, whether it is the same every period, and what a sample
@@ -23,16 +23,18 @@ export default function WorkloadSection({ year, info }: { year: number; info: Wo
   const locked = !!info?.locked;
   const disabled = locked || status.busy;
   const dirty = snapshot(paps) !== saved;
+  const catalogue = info?.count_columns ?? [];
 
   const update = (id: string, patch: Partial<PapWorkloadSetting>) =>
     setPaps((ps) => ps.map((p) => (p.pap_id === id ? { ...p, ...patch } : p)));
 
   async function save() {
-    const payload = paps.map(({ pap_id, enabled, uniform, sample_label }) => ({
+    const payload = paps.map(({ pap_id, enabled, uniform, sample_label, count_columns }) => ({
       pap_id,
       enabled,
       uniform,
       sample_label: sample_label.trim(),
+      count_columns,
     }));
     const res = await status.run(() => saveWorkloadSettings(year, payload), "Could not save the workload settings.");
     if (res?.data) {
@@ -47,7 +49,8 @@ export default function WorkloadSection({ year, info }: { year: number; info: Wo
         <h2 className="font-display font-semibold text-base text-ink">Workload</h2>
         <p className="mt-0.5 text-xs text-ink-400">
           For PAPs that track workload, each province enters its target samples and samples responded on the PAP&apos;s
-          page in PAP Monitoring, and the response rate is worked out from them. Who may enter them follows the
+          page in PAP Monitoring, and the response rate is worked out from them. Counts add columns entered per
+          period beside them (MISSI and PPS need Received by cut-off, Received and Good). Who may enter them follows the
           &ldquo;workload&rdquo; row of Who edits what.
         </p>
       </div>
@@ -67,7 +70,8 @@ export default function WorkloadSection({ year, info }: { year: number; info: Wo
                   <th className="py-2 pr-3 font-medium">PAP</th>
                   <th className="py-2 px-3 font-medium text-center">Track workload</th>
                   <th className="py-2 px-3 font-medium">Workload is</th>
-                  <th className="py-2 pl-3 font-medium">Samples are called</th>
+                  <th className="py-2 px-3 font-medium">Samples are called</th>
+                  {catalogue.length > 0 && <th className="py-2 pl-3 font-medium">Counts per period</th>}
                 </tr>
               </thead>
               <tbody>
@@ -95,7 +99,7 @@ export default function WorkloadSection({ year, info }: { year: number; info: Wo
                         <option value="per-period">Set per period</option>
                       </select>
                     </td>
-                    <td className="py-2 pl-3">
+                    <td className="py-2 px-3">
                       <input
                         type="text"
                         aria-label={`What a sample of ${p.pap_name} is called`}
@@ -107,6 +111,30 @@ export default function WorkloadSection({ year, info }: { year: number; info: Wo
                         onChange={(e) => update(p.pap_id, { sample_label: e.target.value || "samples" })}
                       />
                     </td>
+                    {catalogue.length > 0 && (
+                      <td className="py-2 pl-3">
+                        <div className="flex flex-wrap gap-x-3 gap-y-1">
+                          {catalogue.map((c) => (
+                            <label key={c.id} className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-ink-700">
+                              <input
+                                type="checkbox"
+                                aria-label={`${c.label} for ${p.pap_name}`}
+                                checked={p.count_columns.includes(c.id)}
+                                disabled={disabled || !p.enabled}
+                                onChange={(e) =>
+                                  update(p.pap_id, {
+                                    count_columns: e.target.checked
+                                      ? [...p.count_columns, c.id]
+                                      : p.count_columns.filter((x) => x !== c.id),
+                                  })
+                                }
+                              />
+                              {c.label}
+                            </label>
+                          ))}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
