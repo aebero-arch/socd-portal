@@ -176,25 +176,48 @@ function csvCell(value: string | null | undefined): string {
   return `"${v.replace(/"/g, '""')}"`;
 }
 
-/** Downloads the given personnel as a CSV file. */
-export function exportPeople(people: PersonSummary[]) {
-  const headers = ["Name", "Position", "Office/Province", "Email Address", "Contact Number", "Status", "Portal Role", "Account", "Personnel Status"];
-  const rows = people.map((p) => [
-    p.name,
-    p.role,
-    p.office || p.unit,
-    p.email,
-    p.local_ext || "",
-    p.status,
-    p.portal_role || "",
-    accountLabel(p.account_status),
-    p.personnel_status === "inactive" ? "Inactive" : "Active",
-  ]);
-  const csv = [headers.join(","), ...rows.map((row) => row.map(csvCell).join(","))].join("\n");
+/** The given personnel as export rows: the import's five columns first, so a file can go back in. */
+function exportRows(people: PersonSummary[]): string[][] {
+  const headers = [...IMPORT_HEADERS, "Status", "Portal Role", "Account", "Personnel Status"];
+  return [
+    headers,
+    ...people.map((p) => [
+      p.name ?? "",
+      p.role ?? "",
+      p.office || p.unit || "",
+      p.email ?? "",
+      p.local_ext || "",
+      p.status || "",
+      p.portal_role || "",
+      accountLabel(p.account_status),
+      p.personnel_status === "inactive" ? "Inactive" : "Active",
+    ]),
+  ];
+}
+
+const exportName = (ext: string) => `personnel_directory_${new Date().toISOString().split("T")[0]}.${ext}`;
+
+/**
+ * Downloads the given personnel as an Excel file (the default) or a CSV file.
+ * Every cell is written as text, so Excel keeps leading zeros and runs no formulas.
+ */
+export function exportPeople(people: PersonSummary[], format: "xlsx" | "csv" = "xlsx") {
+  const rows = exportRows(people);
+  if (format === "xlsx") {
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws["!cols"] = [{ wch: 32 }, { wch: 28 }, { wch: 20 }, { wch: 32 }, { wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 18 }, { wch: 16 }];
+    ws["!autofilter"] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length - 1, c: rows[0].length - 1 } }) };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Personnel");
+    XLSX.writeFile(wb, exportName("xlsx"));
+    return;
+  }
+  // The byte-order mark tells Excel the file is UTF-8, so names like Peñaranda show correctly.
+  const csv = "\uFEFF" + rows.map((row, i) => row.map((v) => (i === 0 ? `"${v}"` : csvCell(v))).join(",")).join("\r\n");
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `personnel_directory_${new Date().toISOString().split("T")[0]}.csv`;
+  link.download = exportName("csv");
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

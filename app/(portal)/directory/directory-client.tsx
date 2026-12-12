@@ -377,9 +377,24 @@ export default function DirectoryClient({
               </button>
             ))}
           </div>
-        <button type="button" onClick={() => exportPeople(filtered)} className={toolButton}>
-          <Download size={14} aria-hidden="true" /> Export
-        </button>
+        <div className="inline-flex" role="group" aria-label="Export the people shown">
+          <button
+            type="button"
+            onClick={() => exportPeople(filtered, "xlsx")}
+            className={`${toolButton} rounded-r-none`}
+            title="Download the people shown as an Excel file"
+          >
+            <Download size={14} aria-hidden="true" /> Export
+          </button>
+          <button
+            type="button"
+            onClick={() => exportPeople(filtered, "csv")}
+            className={`${toolButton} -ml-px rounded-l-none`}
+            title="Download the people shown as a CSV file"
+          >
+            CSV
+          </button>
+        </div>
         {isSuperAdmin && (
           <button
             type="button"
