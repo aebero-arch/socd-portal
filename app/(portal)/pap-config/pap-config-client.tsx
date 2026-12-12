@@ -1583,7 +1583,7 @@ function ImportActivitiesModal({
                     <span className="text-[10px] font-mono text-ink-400">
                       Due: {fmtDateRange(item.start_date, item.deadline)}
                     </span>
-                    {item.response_rate_fillable && (
+                    {!!item.response_rate_fillable && (
                       <span className="text-[9px] font-mono text-accent-600 bg-accent-50 px-1 py-0.5 rounded border border-accent/20">
                         Rate Required
                       </span>
@@ -2173,7 +2173,7 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                                               <p className="font-medium text-ink leading-snug">{act.output_deliverable}</p>
                                               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] font-mono text-ink-400">
                                                 <span>Due: <strong className="text-ink">{fmtDateRange(act.start_date, act.deadline)}</strong></span>
-                                                {act.response_rate_fillable && (
+                                                {!!act.response_rate_fillable && (
                                                   <span className="text-[9px] px-1.5 py-0.2 rounded bg-accent-50 text-accent-600 border border-accent/20 font-semibold">
                                                     Response Rate Required
                                                   </span>
@@ -2258,7 +2258,7 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                                               <p className="font-medium text-ink leading-snug">{act.output_deliverable}</p>
                                               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] font-mono text-ink-400">
                                                 <span>Due: <strong className="text-ink">{fmtDateRange(act.start_date, act.deadline)}</strong></span>
-                                                {act.response_rate_fillable && (
+                                                {!!act.response_rate_fillable && (
                                                   <span className="text-[9px] px-1.5 py-0.2 rounded bg-accent-50 text-accent-600 border border-accent/20 font-semibold">
                                                     Response Rate Required
                                                   </span>
@@ -2321,7 +2321,7 @@ export default function PapConfigClient({ year, initialPaps, userRole, initialFo
                                         <p className="font-medium text-ink leading-snug">{act.output_deliverable}</p>
                                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] font-mono text-ink-400">
                                           <span>Due: <strong className="text-ink">{fmtDateRange(act.start_date, act.deadline)}</strong></span>
-                                          {act.response_rate_fillable && (
+                                          {!!act.response_rate_fillable && (
                                             <span className="text-[9px] px-1.5 py-0.2 rounded bg-accent-50 text-accent-600 border border-accent/20 font-semibold">
                                               Response Rate Required
                                             </span>

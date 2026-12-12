@@ -321,7 +321,8 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
     if (ok) onClose();
   }
 
-  const inputCls  = "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/20 transition-all font-body disabled:opacity-40 disabled:cursor-not-allowed";
+  // Editable boxes are white on the white dialog; disabled ones are grey and muted, so the two read differently.
+  const inputCls  = "w-full rounded-md border border-ink-400/40 bg-surface px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent/20 focus:border-accent transition-all font-body disabled:border-border disabled:bg-background disabled:text-ink-400 disabled:opacity-60 disabled:cursor-not-allowed";
   const labelCls  = "block font-mono text-[10px] uppercase tracking-wider text-ink-400 mb-1";
 
   return (
@@ -441,7 +442,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
         )}
 
         {/* Response Rate — PSO + RSSO, only if fillable */}
-        {activity.response_rate_fillable && workloadOn && (
+        {!!activity.response_rate_fillable && workloadOn && (
           <div>
             <label className={labelCls}>Response Rate (%)</label>
             <p className="text-sm text-ink">
@@ -451,7 +452,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
           </div>
         )}
 
-        {(isPSO || isRSSO) && activity.response_rate_fillable && !workloadOn && (
+        {(isPSO || isRSSO) && !!activity.response_rate_fillable && !workloadOn && (
           <div>
             <label className={labelCls}>
               Response Rate (%)
@@ -478,7 +479,7 @@ function SubmissionEditModal({ activity, submission, office, userRole, canEditAc
         )}
 
         {/* Field Awards score inputs */}
-        {activity.rate_field_awards && (
+        {!!activity.rate_field_awards && (
           <div className="rounded-md border border-purple-200/70 bg-purple-50/30 px-3 py-3 space-y-3">
             <p className="text-[10px] font-mono uppercase tracking-wider text-purple-700">Field Awards</p>
 

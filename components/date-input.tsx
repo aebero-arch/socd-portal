@@ -31,11 +31,10 @@ export default function DateInput({
           onChange?.(e);
         }}
       />
-      {shown && (
-        <span aria-live="polite" className="mt-1 block text-[11px] text-ink-400">
-          {fmtDateWithDay(shown)}
-        </span>
-      )}
+      {/* Safari shows today's date faintly in an empty box, so say plainly when none is chosen. */}
+      <span aria-live="polite" className="mt-1 block text-[11px] text-ink-400">
+        {shown ? fmtDateWithDay(shown) : rest.disabled ? "No date" : "No date chosen yet"}
+      </span>
     </>
   );
 }
