@@ -6,48 +6,29 @@ import { OFFICES } from "@/lib/types";
 // Importing adds personnel records only: it never creates portal accounts, and a
 // "Portal role" column in the file is ignored. Accounts are provisioned in User Accounts.
 
-/** The first sheet of a CSV or Excel file, as rows of cells. */
-export function parseImportedData(file: File): Promise<unknown[][]> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    if (file.name.toLowerCase().endsWith(".csv")) {
-      reader.onload = (e) => {
-        const text = e.target?.result as string;
-        const rows = text
-          .split(/\r?\n/)
-          .map((line) => {
-            const result: string[] = [];
-            let current = "";
-            let inQuotes = false;
-            for (const char of line) {
-              if (char === '"') inQuotes = !inQuotes;
-              else if (char === "," && !inQuotes) {
-                result.push(current.trim());
-                current = "";
-              } else current += char;
-            }
-            result.push(current.trim());
-            return result;
-          })
-          .filter((r) => r.some((cell) => cell !== ""));
-        resolve(rows);
-      };
-      reader.onerror = () => reject(new Error("Failed to read CSV file."));
-      reader.readAsText(file);
-    } else {
-      reader.onload = (e) => {
-        try {
-          const workbook = XLSX.read(new Uint8Array(e.target?.result as ArrayBuffer), { type: "array" });
-          const sheet = workbook.Sheets[workbook.SheetNames[0]];
-          resolve(XLSX.utils.sheet_to_json(sheet, { header: 1 }) as unknown[][]);
-        } catch {
-          reject(new Error("Failed to parse Excel file."));
-        }
-      };
-      reader.onerror = () => reject(new Error("Failed to read Excel file."));
-      reader.readAsArrayBuffer(file);
-    }
-  });
+/**
+ * The personnel sheet of a CSV or Excel file, as rows of text cells.
+ * Cells come back as the text Excel shows, so a contact number formatted as
+ * 09171234567 keeps its leading zero. CSV cells are never converted to numbers
+ * or dates, and quoted commas, quotes and line breaks are handled by SheetJS.
+ */
+export async function parseImportedData(file: File): Promise<string[][]> {
+  const isCsv = file.name.toLowerCase().endsWith(".csv");
+  let workbook: XLSX.WorkBook;
+  try {
+    workbook = isCsv
+      ? XLSX.read((await file.text()).replace(/^﻿/, ""), { type: "string", raw: true })
+      : XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: "array" });
+  } catch {
+    throw new Error(isCsv ? "Failed to read the CSV file." : "Failed to read the Excel file.");
+  }
+  // The import template has an Instructions sheet after the Personnel sheet: prefer the Personnel one.
+  const sheetName = workbook.SheetNames.find((s) => s.toLowerCase().includes("personnel")) ?? workbook.SheetNames[0];
+  const sheet = sheetName ? workbook.Sheets[sheetName] : undefined;
+  if (!sheet) throw new Error("The file has no sheet to read.");
+  // Blank rows are kept so that row numbers in messages match the spreadsheet; readImportRows skips them.
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: "", blankrows: true });
+  return rows.map((row) => row.map((cell) => String(cell ?? "").trim()));
 }
 
 export type ImportRow = {
@@ -61,7 +42,7 @@ export type ImportRow = {
 };
 
 /** Reads the rows to import, or an error message when the columns can't be found. */
-export function readImportRows(rows: unknown[][]): ImportRow[] | string {
+export function readImportRows(rows: string[][]): ImportRow[] | string {
   if (rows.length < 2) return "The selected file is empty or missing headers.";
   const headers = rows[0].map((h) => String(h ?? "").toLowerCase().trim());
   const find = (...keys: string[]) => headers.findIndex((h) => keys.some((k) => h.includes(k)));
