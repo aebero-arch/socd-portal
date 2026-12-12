@@ -27,6 +27,33 @@ export function AccountTag({ person: p }: { person: PersonSummary }) {
   return <span className={`mt-0.5 block font-mono text-[10px] uppercase tracking-wide ${tone}`}>{label}</span>;
 }
 
+/** What the viewer may do with one person (see ManageBar). Shared by the List and Profile views. */
+export function permissionsFor(
+  p: PersonSummary,
+  viewer: DirectoryViewer,
+  headOffice: string | null,
+  isAdmin: boolean,
+) {
+  const isSuperAdmin = viewer.role === "SuperAdmin";
+  const canEdit = isSuperAdmin || (!!headOffice && p.office === headOffice && (p.portal_role ?? "PSO") === "PSO");
+  const canAccount = isAdmin && (isSuperAdmin || p.portal_role !== "SuperAdmin");
+  // A head of office provisions accounts for their own office's staff (managing them stays with RSSO).
+  const canProvision =
+    !isAdmin && !!headOffice && p.office === headOffice && !p.account_status && p.personnel_status === "active";
+  const accountAction = !p.account_status
+    ? "Provision account"
+    : p.account_status === "deactivated"
+      ? "Reactivate account"
+      : "Manage account";
+  return {
+    canEdit,
+    /** Shows the account link (Provision / Manage / Reactivate). */
+    canAccountLink: canAccount || canProvision,
+    accountAction,
+    accountHref: `/accounts?person=${encodeURIComponent(p.id)}`,
+  };
+}
+
 const button =
   "inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1.5 text-xs text-ink-700 hover:border-accent hover:text-accent transition-colors cursor-pointer disabled:opacity-50";
 
@@ -59,20 +86,10 @@ export default function ManageBar({
   const [statusError, setStatusError] = useState<string | null>(null);
   const isSuperAdmin = viewer.role === "SuperAdmin";
   const self = p.id === viewer.id;
-  const canEdit = isSuperAdmin || (!!headOffice && p.office === headOffice && (p.portal_role ?? "PSO") === "PSO");
-  const canAccount = isAdmin && (isSuperAdmin || p.portal_role !== "SuperAdmin");
-  // A head of office provisions accounts for their own office's staff (managing them stays with RSSO).
-  const canProvision =
-    !isAdmin && !!headOffice && p.office === headOffice && !p.account_status && p.personnel_status === "active";
+  const { canEdit, canAccountLink, accountAction, accountHref } = permissionsFor(p, viewer, headOffice, isAdmin);
   const inactive = p.personnel_status === "inactive";
 
-  if (!canEdit && !canAccount && !canProvision) return null;
-
-  const accountAction = !p.account_status
-    ? "Provision account"
-    : p.account_status === "deactivated"
-      ? "Reactivate account"
-      : "Manage account";
+  if (!canEdit && !canAccountLink) return null;
 
   async function changeStatus(value: StaffMember["status"]) {
     setStatusBusy(true);
@@ -111,8 +128,8 @@ export default function ManageBar({
             <Pencil size={13} aria-hidden="true" /> Edit
           </button>
         )}
-        {(canAccount || canProvision) && (
-          <Link href={`/accounts?person=${encodeURIComponent(p.id)}`} className={button}>
+        {canAccountLink && (
+          <Link href={accountHref} className={button}>
             <KeyRound size={13} aria-hidden="true" /> {accountAction}
           </Link>
         )}

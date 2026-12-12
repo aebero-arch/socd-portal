@@ -2,7 +2,7 @@ import PageHeader from "@/components/page-header";
 import RetryButton from "@/components/retry-button";
 import { getMe } from "@/lib/me";
 import { getPeople, getPersonProfile, yearParam } from "@/lib/profile-server";
-import DirectoryClient from "./directory-client";
+import DirectoryClient, { type DirectoryView } from "./directory-client";
 
 export const dynamic = "force-dynamic";
 
@@ -11,16 +11,17 @@ export const metadata = {
   description: "PSA Region XI personnel, their details and PAP assignments",
 };
 
-// Personnel Directory: search personnel and see each person's details, account status and
-// PAP assignments by year, and (for those allowed) add, edit, import and export records.
+// Personnel Directory: office tabs, one search and set of filters, and two views of the
+// same records: a List (dense table) and Profiles (list beside a person's profile, with
+// their PAP assignments by year). Those allowed add, edit, import and export records.
 // Who appears is decided by the API (GET /api/people): SuperAdmin and RSSO see everyone,
 // PSO accounts their own province's staff. Portal accounts are managed in User Accounts.
 export default async function DirectoryPage({
   searchParams,
 }: {
-  searchParams: Promise<{ person?: string; year?: string }>;
+  searchParams: Promise<{ person?: string; year?: string; view?: string; office?: string }>;
 }) {
-  const [{ person, year }, me, peopleRes] = await Promise.all([searchParams, getMe(), getPeople()]);
+  const [{ person, year, view, office }, me, peopleRes] = await Promise.all([searchParams, getMe(), getPeople()]);
 
   if (!peopleRes.data) {
     return (
@@ -35,6 +36,9 @@ export default async function DirectoryPage({
   }
 
   const people = peopleRes.data;
+  // Profiles when asked for, or when a person is named (links from User Accounts); else the List.
+  const initialView: DirectoryView = view === "profiles" || (view !== "list" && person) ? "profiles" : "list";
+  const initialOffice = office && people.some((p) => p.office === office) ? office : "";
   // Open the person in the address, else the viewer, else the first in the list.
   const firstId =
     (person && people.some((p) => p.id === person) ? person : null) ??
@@ -42,7 +46,8 @@ export default async function DirectoryPage({
     people[0]?.id ??
     null;
   const chosenYear = yearParam(year);
-  const first = firstId ? await getPersonProfile(firstId, chosenYear) : null;
+  // The List view needs no profile until someone is opened.
+  const first = firstId && initialView === "profiles" ? await getPersonProfile(firstId, chosenYear) : null;
 
   return (
     <div>
@@ -60,6 +65,8 @@ export default async function DirectoryPage({
         initialProfile={first?.data ?? null}
         initialStatus={first?.status ?? 0}
         openDetail={!!person}
+        initialView={initialView}
+        initialOffice={initialOffice}
       />
     </div>
   );

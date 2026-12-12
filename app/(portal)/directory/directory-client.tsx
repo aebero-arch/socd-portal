@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, CheckCircle2, ChevronLeft, Download, Loader2, Search, Upload, UserPlus } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronLeft, Download, LayoutList, Loader2, Search, Upload, UserPlus, UserSquare2 } from "lucide-react";
 import Avatar from "@/components/avatar";
 import AssignedProjects from "@/components/profile/assigned-projects";
 import ProfileHeader from "@/components/profile/profile-header";
@@ -14,6 +14,7 @@ import { addStaff } from "./actions";
 import { exportPeople, importRowForm, parseImportedData, readImportRows } from "./import-export";
 import StaffModal from "./staff-modal";
 import ManageBar, { AccountTag } from "./manage-bar";
+import ListView from "./list-view";
 
 const PAGE_SIZE = 25;
 const NO_ROLE = "none";
@@ -41,8 +42,12 @@ const ACCOUNT_FILTERS = [
   ["active", "Account active"],
   ["none", "Not provisioned"],
   ["deactivated", "Account deactivated"],
-  ["inactive", "Inactive personnel"],
 ] as const;
+
+export type DirectoryView = "list" | "profiles";
+
+/** Tab label for an office: the regional office itself is shown as RSSO XI. */
+const officeTabLabel = (o: string) => (o === "RSSO" ? "RSSO XI" : o);
 
 const toolButton =
   "inline-flex items-center justify-center gap-2 rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-mono uppercase tracking-wide text-ink-400 hover:border-accent hover:text-accent transition-colors cursor-pointer";
@@ -61,6 +66,8 @@ export default function DirectoryClient({
   initialProfile,
   initialStatus,
   openDetail,
+  initialView,
+  initialOffice,
 }: {
   people: PersonSummary[];
   viewer: DirectoryViewer;
@@ -70,6 +77,9 @@ export default function DirectoryClient({
   initialStatus: number;
   /** A person was named in the address: on phones, open their profile instead of the list. */
   openDetail: boolean;
+  initialView: DirectoryView;
+  /** The office tab from the address (?office=), if any. */
+  initialOffice: string;
 }) {
   const meId = viewer.id;
   const router = useRouter();
@@ -78,17 +88,22 @@ export default function DirectoryClient({
   const headOffice = !isSuperAdmin && viewer.isHead ? viewer.office : null;
 
   // ── List: search, filters and paging, all in the browser over the one list ──
+  // One set of search, tabs and filters for both views: switching views keeps them.
+  const [view, setView] = useState<DirectoryView>(initialView);
   const [search, setSearch] = useState("");
-  const [office, setOffice] = useState("");
+  const [office, setOffice] = useState(initialOffice);
   const [role, setRole] = useState("");
+  const [personnel, setPersonnel] = useState("");
   const [account, setAccount] = useState("");
   const [page, setPage] = useState(0);
   const [adding, setAdding] = useState(false);
   const [importState, setImport] = useState<ImportState>({ step: "idle" });
 
+  // Office tabs come from the offices on the personnel records themselves (regional
+  // offices first, then provinces, in the portal's usual order).
   const officeOptions = useMemo(() => {
     const present = new Set(people.map((p) => p.office).filter(Boolean) as string[]);
-    const known = (OFFICES as readonly string[]).filter((o) => present.has(o));
+    const known = ["RSSO", ...(OFFICES as readonly string[])].filter((o) => present.has(o));
     return [...known, ...[...present].filter((o) => !known.includes(o)).sort()];
   }, [people]);
   const roleOptions = useMemo(() => {
@@ -96,19 +111,19 @@ export default function DirectoryClient({
     return [...ROLES.filter((r) => present.has(r)), ...(present.has(NO_ROLE) ? [NO_ROLE] : [])];
   }, [people]);
 
-  const filtered = useMemo(() => {
+  // Everything but the office tab, so each tab can show how many match.
+  const matching = useMemo(() => {
     const q = search.trim().toLowerCase();
     return people.filter(
       (p) =>
-        (!office || p.office === office) &&
         (!role || (p.portal_role ?? NO_ROLE) === role) &&
-        (!account ||
-          (account === "inactive"
-            ? p.personnel_status === "inactive"
-            : (p.account_status ?? "none") === account)) &&
+        (!personnel || p.personnel_status === personnel) &&
+        (!account || (p.account_status ?? "none") === account) &&
         (!q || [p.name, p.email, p.role].some((v) => (v ?? "").toLowerCase().includes(q))),
     );
-  }, [people, search, office, role, account]);
+  }, [people, search, role, personnel, account]);
+  const filtered = useMemo(() => (office ? matching.filter((p) => p.office === office) : matching), [matching, office]);
+  const countFor = (o: string) => matching.filter((p) => p.office === o).length;
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const pageNo = Math.min(page, pages - 1);
   const shown = filtered.slice(pageNo * PAGE_SIZE, pageNo * PAGE_SIZE + PAGE_SIZE);
@@ -131,10 +146,23 @@ export default function DirectoryClient({
   );
   const latest = useRef(0);
 
+  /** Keeps the address in step (view, office tab, person, year), so a reload or a shared link opens the same place. */
+  function writeUrl(next: { view?: DirectoryView; office?: string; person?: string | null; year?: number }) {
+    const v = next.view ?? view;
+    const o = next.office ?? office;
+    const id = next.person === undefined ? selectedId : next.person;
+    const y = "year" in next ? next.year : year;
+    const params = new URLSearchParams();
+    if (v === "profiles") params.set("view", "profiles");
+    if (o) params.set("office", o);
+    if (v === "profiles" && id) params.set("person", id);
+    if (v === "profiles" && id && y) params.set("year", String(y));
+    const qs = params.toString();
+    window.history.replaceState(null, "", qs ? `/directory?${qs}` : "/directory");
+  }
+
   function show(id: string, y: number | undefined) {
-    const params = new URLSearchParams({ person: id });
-    if (y) params.set("year", String(y));
-    window.history.replaceState(null, "", `/directory?${params}`);
+    writeUrl({ view: "profiles", person: id, year: y });
     const hit = cache.get(cacheKey(id, y));
     if (hit) {
       latest.current++;
@@ -163,6 +191,35 @@ export default function DirectoryClient({
     show(id, year);
   }
 
+  /** From the List view: open this person in the Profile view. */
+  function openProfile(id: string) {
+    setView("profiles");
+    setTab("projects");
+    select(id);
+  }
+
+  function changeView(v: DirectoryView) {
+    setView(v);
+    if (v === "profiles") {
+      // Keep the open person if they still match; otherwise open the first match.
+      const keep = selectedId && filtered.some((p) => p.id === selectedId) ? selectedId : (filtered[0]?.id ?? null);
+      if (keep && (keep !== selectedId || !loaded.profile)) {
+        setSelectedId(keep);
+        show(keep, year);
+      } else {
+        writeUrl({ view: v });
+      }
+    } else {
+      writeUrl({ view: v });
+    }
+  }
+
+  function changeOffice(o: string) {
+    setOffice(o);
+    setPage(0);
+    writeUrl({ office: o });
+  }
+
   function changeYear(y: number) {
     setYear(y);
     if (selectedId) show(selectedId, y);
@@ -176,7 +233,7 @@ export default function DirectoryClient({
       setSelectedId(null);
       setLoaded({ profile: null, status: 0 });
       setMobileView("list");
-      window.history.replaceState(null, "", "/directory");
+      writeUrl({ person: null });
     } else if (selectedId) {
       show(selectedId, year);
     }
@@ -233,7 +290,109 @@ export default function DirectoryClient({
         />
       )}
 
-      <div className="flex flex-wrap items-center gap-2 mb-5">
+      {/* ── Office tabs: All, then each office on the records ── */}
+      {officeOptions.length > 1 && (
+        <nav aria-label="Offices" className="-mx-1 mb-4 overflow-x-auto">
+          <div className="flex min-w-max gap-1 border-b border-border px-1">
+            {["", ...officeOptions].map((o) => {
+              const active = office === o;
+              const n = o ? countFor(o) : matching.length;
+              return (
+                <button
+                  key={o || "all"}
+                  type="button"
+                  onClick={() => changeOffice(o)}
+                  aria-current={active ? "true" : undefined}
+                  className={`-mb-px inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 py-2 text-xs font-mono uppercase tracking-wide transition-colors cursor-pointer ${
+                    active
+                      ? "border-accent text-ink"
+                      : o && o === viewer.office
+                        ? "border-transparent text-accent hover:text-accent-600"
+                        : "border-transparent text-ink-400 hover:text-ink"
+                  }`}
+                >
+                  {o ? officeTabLabel(o) : "All personnel"}
+                  <span className={`rounded-full px-1.5 text-[10px] ${active ? "bg-accent-50 text-accent-600" : "bg-ink-50 text-ink-400"}`}>
+                    {n}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+
+      {/* ── Search, filters, view and tools: shared by both views ── */}
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        <label className="relative w-full sm:w-64">
+          <span className="sr-only">Search personnel</span>
+          <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" aria-hidden="true" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(0);
+            }}
+            placeholder="Name, email or position"
+            className={`${inputClass} pl-8`}
+          />
+        </label>
+        <FilterSelect
+          label="System role"
+          value={role}
+          onChange={(v) => {
+            setRole(v);
+            setPage(0);
+          }}
+          all="All roles"
+          options={roleOptions.map((r) => [r, r === NO_ROLE ? "No portal role" : r] as [string, string])}
+        />
+        <FilterSelect
+          label="Personnel status"
+          value={personnel}
+          onChange={(v) => {
+            setPersonnel(v);
+            setPage(0);
+          }}
+          all="Active and inactive"
+          options={[
+            ["active", "Active personnel"],
+            ["inactive", "Inactive personnel"],
+          ]}
+        />
+        <FilterSelect
+          label="Account status"
+          value={account}
+          onChange={(v) => {
+            setAccount(v);
+            setPage(0);
+          }}
+          all="All accounts"
+          options={ACCOUNT_FILTERS.map(([v, l]) => [v, l] as [string, string])}
+        />
+
+        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+          <div role="group" aria-label="View" className="inline-flex rounded-md border border-border bg-surface p-0.5">
+            {(
+              [
+                ["list", "List", LayoutList],
+                ["profiles", "Profiles", UserSquare2],
+              ] as const
+            ).map(([v, l, Icon]) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => changeView(v)}
+                aria-pressed={view === v}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs transition-colors cursor-pointer ${
+                  view === v ? "bg-ink text-white" : "text-ink-400 hover:text-ink"
+                }`}
+              >
+                <Icon size={13} aria-hidden="true" /> {l}
+              </button>
+            ))}
+          </div>
         <button type="button" onClick={() => exportPeople(filtered)} className={toolButton}>
           <Download size={14} aria-hidden="true" /> Export
         </button>
@@ -258,6 +417,7 @@ export default function DirectoryClient({
             <UserPlus size={14} aria-hidden="true" /> {headOffice ? `Add staff to ${headOffice}` : "Add staff"}
           </button>
         )}
+        </div>
       </div>
 
       {importState.step === "running" && (
@@ -309,83 +469,24 @@ export default function DirectoryClient({
         </div>
       )}
 
+      {view === "list" ? (
+        <ListView
+          people={filtered}
+          total={people.length}
+          viewer={viewer}
+          headOffice={headOffice}
+          isAdmin={isAdmin}
+          onOpen={openProfile}
+          onChanged={changed}
+        />
+      ) : (
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(260px,320px)_1fr] gap-6 lg:gap-0">
       {/* ── Personnel list ── */}
       <aside
         className={`${mobileView === "detail" ? "hidden lg:block" : ""} lg:border-r border-border lg:pr-5 lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100vh-6.5rem)] lg:overflow-y-auto`}
         aria-label="Personnel"
       >
-        <div className="space-y-2 pb-3 border-b border-border">
-          <label className="relative block">
-            <span className="sr-only">Search personnel</span>
-            <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-400" aria-hidden="true" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(0);
-              }}
-              placeholder="Name, email or position"
-              className={`${inputClass} pl-8`}
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-2">
-            <label>
-              <span className="sr-only">Office</span>
-              <select
-                value={office}
-                onChange={(e) => {
-                  setOffice(e.target.value);
-                  setPage(0);
-                }}
-                className={inputClass}
-              >
-                <option value="">All offices</option>
-                {officeOptions.map((o) => (
-                  <option key={o} value={o}>
-                    {o}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span className="sr-only">Portal role</span>
-              <select
-                value={role}
-                onChange={(e) => {
-                  setRole(e.target.value);
-                  setPage(0);
-                }}
-                className={inputClass}
-              >
-                <option value="">All roles</option>
-                {roleOptions.map((r) => (
-                  <option key={r} value={r}>
-                    {r === NO_ROLE ? "No portal role" : r}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <label className="block">
-            <span className="sr-only">Account</span>
-            <select
-              value={account}
-              onChange={(e) => {
-                setAccount(e.target.value);
-                setPage(0);
-              }}
-              className={inputClass}
-            >
-              <option value="">All accounts</option>
-              {ACCOUNT_FILTERS.map(([v, label]) => (
-                <option key={v} value={v}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+        <div className="pb-2 border-b border-border">
           <p className="text-xs text-ink-400">
             {filtered.length} of {people.length} {people.length === 1 ? "person" : "people"}
           </p>
@@ -532,7 +633,36 @@ export default function DirectoryClient({
         )}
       </section>
     </div>
+      )}
     </div>
+  );
+}
+
+function FilterSelect({
+  label,
+  value,
+  onChange,
+  all,
+  options,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  all: string;
+  options: [string, string][];
+}) {
+  return (
+    <label className="w-[calc(50%-0.25rem)] sm:w-auto">
+      <span className="sr-only">{label}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value)} className={inputClass}>
+        <option value="">{all}</option>
+        {options.map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
