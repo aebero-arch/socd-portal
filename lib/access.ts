@@ -13,7 +13,7 @@ export async function requireAccess(href: string): Promise<void> {
   const me = await getMe();
   if (!me) {
     // Role unknown: admin modules stay closed; for the rest the page's own checks apply.
-    if (access === "admin" || access === "superadmin") redirect("/");
+    if (access === "admin" || access === "accounts" || access === "superadmin") redirect("/");
     return;
   }
   const role = me.portal_role ?? null;

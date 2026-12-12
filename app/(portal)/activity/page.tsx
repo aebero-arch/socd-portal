@@ -23,13 +23,14 @@ const FILTERS = [
   { key: "login", label: "Sign-ins" },
   { key: "password", label: "Passwords" },
   { key: "personnel", label: "Staff" },
+  { key: "account", label: "Accounts" },
   { key: "leave", label: "Leave" },
   { key: "pap", label: "PAPs" },
   { key: "backup", label: "Backups" },
 ];
 
 // Shown in red: failed or refused sign-ins and password attempts.
-const WARNING = /^(login\.(failed|blocked|denied)|password\.change_failed)$/;
+const WARNING = /^(login\.(failed|blocked|denied)|password\.change_failed|account\.deactivated)$/;
 
 export default async function ActivityPage({ searchParams }: { searchParams: Promise<{ action?: string }> }) {
   await requireAccess("/activity");

@@ -8,6 +8,7 @@ import {
   Megaphone,
   Settings2,
   ShieldCheck,
+  UserCog,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -23,9 +24,11 @@ import type { PortalRole } from "@/lib/types";
  *             (and heads of PSO offices, who see their province's ratings early)
  * - socd:     SOCD staff and SuperAdmin
  * - admin:    SuperAdmin and RSSO only
+ * - accounts: SuperAdmin, RSSO and heads of PSO offices (who provision their own
+ *             office's PSO accounts)
  * - superadmin: SuperAdmin only
  */
-export type Access = "hidden" | "everyone" | "regional" | "ratings" | "socd" | "admin" | "superadmin";
+export type Access = "hidden" | "everyone" | "regional" | "ratings" | "socd" | "admin" | "accounts" | "superadmin";
 
 /** Who is looking: what decides which modules they can open. */
 export type Viewer = {
@@ -53,6 +56,8 @@ export type Module = {
 // restricted here and nowhere else.
 export const MODULES: Module[] = [
   { href: "/", label: "Dashboard", icon: LayoutGrid, access: "everyone" },
+  // Who each account sees is decided by the API (GET /api/people): SuperAdmin and RSSO
+  // everyone, PSO their own province's staff.
   { href: "/directory", label: "Personnel Directory", icon: Users, access: "everyone", shortcut: true },
   { href: "/monitoring", label: "PAP Monitoring", icon: FileBarChart, access: "everyone", shortcut: true },
   { href: "/trainings", label: "Trainings", icon: GraduationCap, access: "regional", shortcut: true },
@@ -62,6 +67,7 @@ export const MODULES: Module[] = [
   // Field Awards ratings: RSSO/SuperAdmin always; PSO once a year is released.
   { href: "/ratings", label: "PAP Ratings", icon: Award, access: "ratings" },
   { href: "/pap-config", label: "PAP Configuration", icon: Settings2, access: "admin", settings: true },
+  { href: "/accounts", label: "User Accounts", icon: UserCog, access: "accounts", settings: true },
   { href: "/activity", label: "Activity Log", icon: ShieldCheck, access: "superadmin", settings: true },
 ];
 
@@ -73,6 +79,7 @@ export function canOpen(access: Access, viewer: Viewer): boolean {
   if (access === "ratings") return role !== "PSO" || !!viewer.ratingsReleased || !!viewer.isHead;
   if (access === "socd") return role === "SuperAdmin" || viewer.office === "SOCD";
   if (access === "superadmin") return role === "SuperAdmin";
+  if (access === "accounts") return role === "SuperAdmin" || role === "RSSO" || !!viewer.isHead;
   return role === "SuperAdmin" || role === "RSSO";
 }
 

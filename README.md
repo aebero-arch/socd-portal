@@ -15,7 +15,7 @@ Projects), year-end ratings, trainings, leave schedule and division links.
 | Module | What it does |
 |---|---|
 | 00 Dashboard | Your assigned projects (a short list linking to My profile), latest announcements, plus staff count, pending leave requests, activities no province has submitted yet, and upcoming trainings. PSO accounts see their own province's staff count and PAP progress instead. |
-| 01 Personnel Directory | Staff list for the whole region with office, role and status, filterable by office and exportable to CSV. SuperAdmin adds, edits and imports staff (CSV or Excel). |
+| 01 Personnel Directory | Search personnel (name, email or position; office, role and account filters) and open a profile beside the list: details, account status, and the PAPs the person is focal person or alternate for in a chosen year, with totals (past years keep their own focal persons). Who appears is decided by the API (`GET /api/people`): SuperAdmin and RSSO everyone, PSO accounts their own province's staff. Export to CSV. SuperAdmin adds, edits, imports (CSV or Excel) and marks staff inactive; heads of office do the same for their office's PSO staff. Adding or importing never creates a portal account. A record can only be deleted if it has no PAP focal-person history. |
 | 02 PAP Monitoring | One year at a time (year dropdown), with PAPs grouped by Service. Each PAP card lists its regional focal person, then its focal person per province (a PSO account sees its own province only). Each PAP has a tab per province where the province records submissions and the province's focal person and alternate are shown; RSSO can set them for any province and a PSO account for its own. RSSO also gets the switch that shows or hides the year's ratings from PSO accounts. |
 | 04 Trainings | Upcoming and past trainings, sign-ups, materials links and attendance. |
 | 05 Leave Schedule | Leave requests and approvals. A person's status follows their approved leaves, by date. |
@@ -23,6 +23,7 @@ Projects), year-end ratings, trainings, leave schedule and division links.
 | 07 Links & Resources | Division links by category. |
 | 08 PAP Ratings | Hidden while the Field Awards ratings are built (see Ratings below). |
 | My Profile | Every account, from its name in the top bar: its own directory details, role and status, and the PAPs it is focal person or alternate for in a chosen year (primary or alternate, office, partner, deliverables submitted, overdue and next due), with totals. Shows only the signed-in account (`GET /api/me/profile` takes no person id) and grants nothing new. |
+| User Accounts | SuperAdmin and RSSO, under the sidebar's admin section; heads of PSO offices also open it to provision PSO accounts for their own office's staff. A portal account is the account part of a personnel record (role, office, sign-in, status), so there is no second record. Totals (accounts, active, deactivated, without an account); a searchable table filterable by office, role, status and sign-in method; **Provision account** for an existing record (role, office that fits the role, Google sign-in with the record's email, optional password, active or deactivated); manage role and office, set or remove a password, deactivate and reactivate. Only a SuperAdmin gives the SuperAdmin role or changes a SuperAdmin account. Deactivated accounts can't sign in (password or Google) and their sessions end; nothing else is deleted. Every change goes to the Activity Log. |
 | PAP Configuration | SuperAdmin and RSSO only, one year at a time: create PAPs, set their Service, add activities (or import them from Excel), choose what each activity is rated for, put activities in order within their period (drag the handle, or use its up/down arrows), assign the regional focal person and the focal persons per province, and copy a year's PAPs into the next. |
 
 ### Due dates and actual dates
@@ -91,7 +92,7 @@ years were added were given the year they were created.
 |---|---|---|
 | SuperAdmin | Division administrator | Everything. |
 | RSSO | Regional office staff | Manage staff, PAPs, focal persons, trainings and links; release each year's ratings to provinces. |
-| PSO | Provincial office staff | See only Dashboard (their province's staff count and PAP progress), Personnel Directory (whole region, read-only), PAP Monitoring (their province, including setting its focal persons) and Comms & Announcements. Opening any other module's page sends them back to the Dashboard. |
+| PSO | Provincial office staff | See only Dashboard (their province's staff count and PAP progress), Personnel Directory (their province's staff, read-only), PAP Monitoring (their province, including setting its focal persons) and Comms & Announcements. Opening any other module's page sends them back to the Dashboard. |
 
 New staff can sign in with Google if their directory email is a Google
 account. Password sign-in only works for accounts that have a password set.
@@ -121,8 +122,10 @@ Specialist)") heads its office. A head:
   releases the year to PSO staff;
 - edits their province's inputs where the **Head of office** column of Who edits
   what is on, even if PSO is off (defaults: actual dates, error rates, workload);
-- adds and edits their own office's PSO staff in the Personnel Directory (RSSO
-  keeps portal roles, passwords, deleting and importing).
+- adds, edits and marks inactive their own office's PSO staff in the Personnel
+  Directory, and provisions their PSO portal accounts in User Accounts (which
+  shows them only their office). Changing roles, passwords and activation stays
+  with SuperAdmin and RSSO; deleting and importing stay with SuperAdmin.
 Positions are chosen from a searchable list of PSO positions (other titles can be
 typed). The **Leave Schedule** is for SOCD and SuperAdmin only.
 

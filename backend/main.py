@@ -427,7 +427,20 @@ def init_db():
                 # positions; NULL = all met by default).
                 ("pap_submissions", "est_quantity",   "ALTER TABLE pap_submissions ADD COLUMN est_quantity VARCHAR(8) NULL"),
                 ("pap_submissions", "est_standards",  "ALTER TABLE pap_submissions ADD COLUMN est_standards VARCHAR(64) NULL"),
+                # Portal account of a personnel record (User Accounts): NULL = no account yet,
+                # "active" or "deactivated". Records that existed before this column could all
+                # sign in, so they become active accounts when it is added (see below).
+                ("personnel", "account_status",     "ALTER TABLE personnel ADD COLUMN account_status VARCHAR(16) NULL"),
+                ("personnel", "account_created_at", "ALTER TABLE personnel ADD COLUMN account_created_at DATETIME NULL"),
+                # The person, apart from their account: "active", or "inactive" once they leave.
+                ("personnel", "personnel_status",   "ALTER TABLE personnel ADD COLUMN personnel_status VARCHAR(16) NOT NULL DEFAULT 'active'"),
             ]
+            # Run once, right after a column is first added.
+            after_added = {
+                ("personnel", "account_status"):
+                    "UPDATE personnel SET account_status = 'active', account_created_at = created_at WHERE account_status IS NULL",
+            }
+            added = set()
             for table, column, ddl in migrations:
                 exists = db.execute(text("""
                     SELECT COUNT(*) FROM information_schema.columns
@@ -439,6 +452,13 @@ def init_db():
                     db.execute(text(ddl))
                     db.commit()
                     print(f"Migration applied: added {table}.{column}", flush=True)
+                    added.add((table, column))
+            # After all columns exist, since a fill may use a column added later in the list.
+            for key, fill in after_added.items():
+                if key in added:
+                    db.execute(text(fill))
+                    db.commit()
+                    print(f"Migration applied: filled {key[0]}.{key[1]}", flush=True)
 
             # Columns that are no longer used. Dropping one erases what it held, for good.
             # pap_submissions.rating_quantity: the old Quantity rating, removed in Dec 2026
@@ -826,10 +846,18 @@ def verify_session(
     valid_after = getattr(row, "sessions_valid_after", None)
     issued = claims.get("iat")
     if valid_after and (issued is None or datetime.utcfromtimestamp(issued) < valid_after):
-        raise HTTPException(status_code=401, detail="Your password was changed. Please sign in again.")
+        raise HTTPException(status_code=401, detail="Your session has ended (password, role or account change). Please sign in again.")
+    if not _account_active(row):
+        raise HTTPException(status_code=403, detail=ACCOUNT_INACTIVE_MESSAGE)
     if MAINTENANCE_MODE and row.portal_role != "SuperAdmin":
         raise HTTPException(status_code=503, detail="The portal is down for maintenance. Please try again later.")
     return row
+
+ACCOUNT_INACTIVE_MESSAGE = "This person has no active portal account. Ask a SuperAdmin or RSSO to provision or reactivate it."
+
+def _account_active(row) -> bool:
+    """Only active accounts can sign in. (A record read before the column existed counts as active.)"""
+    return getattr(row, "account_status", "active") == "active"
 
 # Heads of PSO offices: a PSO account whose position starts with one of these, so
 # "Officer-in-Charge (Supervising Statistical Specialist)" counts too.
@@ -1701,6 +1729,10 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
               detail=None if row else "unknown email")
         # Same message whether the email exists or not.
         raise HTTPException(status_code=401, detail="Invalid email or password. Staff without a portal password sign in with Google.")
+    if not _account_active(row):
+        audit(db, "login.denied", target=key, request=request, actor_email=key,
+              detail=f"account {row.account_status or 'not provisioned'}")
+        raise HTTPException(status_code=403, detail=ACCOUNT_INACTIVE_MESSAGE)
     result = _session_response(db, row, row.email, {
         # Asks the website to send the user to the change-password page.
         "password_change_required": password_problem(body.password, row.email) is not None,
@@ -1742,6 +1774,11 @@ def google_login(body: GoogleLoginRequest, request: Request, db: Session = Depen
             status_code=403,
             detail="This Google account is not in the personnel directory. Ask a SuperAdmin to add your email.",
         )
+
+    if not _account_active(row):
+        audit(db, "login.denied", target=email, request=request, actor_email=email,
+              detail=f"Google; account {row.account_status or 'not provisioned'}")
+        raise HTTPException(status_code=403, detail=ACCOUNT_INACTIVE_MESSAGE)
 
     picture = token_data.get("picture")
     if picture and not row.photo_url and str(picture).startswith("https://"):
@@ -1805,6 +1842,8 @@ def set_password(body: SetPasswordRequest, request: Request, user=Depends(verify
     if not target:
         raise HTTPException(status_code=404, detail="Personnel not found")
     _guard_account_change(db, user, target, new_role=target.portal_role)
+    if getattr(target, "account_status", "active") is None:
+        raise HTTPException(status_code=400, detail="This person has no portal account yet. Provision one in User Accounts first.")
     problem = password_problem(body.password, target.email)
     if problem:
         raise HTTPException(status_code=400, detail=problem)
@@ -1898,24 +1937,24 @@ def get_personnel(user=Depends(verify_session), db: Session = Depends(get_db)):
 
 @app.post("/api/personnel")
 def add_personnel(staff: PersonnelBase, request: Request, user=Depends(verify_staff_manager), db: Session = Depends(get_db)):
-    role = _clean_portal_role(staff.portal_role)
+    """Adds a personnel record. It gets no portal account: a SuperAdmin or RSSO provisions
+    one in User Accounts. (Imports use this too, so importing never creates accounts.)"""
     _guard_head_staff_change(user, staff.office)
-    if user.portal_role == "PSO":
-        role = "PSO"   # heads add PSO accounts only
-    _guard_account_change(db, user, None, new_role=role)
+    _check_office(staff.office)
     new_id = str(uuid.uuid4())
     try:
         db.execute(text("""
-            INSERT INTO personnel (id, name, email, role, unit, office, local_ext, portal_role, status)
-            VALUES (:id, :name, :email, :role, :unit, :office, :local_ext, :portal_role, 'in-office')
+            INSERT INTO personnel (id, name, email, role, unit, office, local_ext, portal_role, status,
+                                   account_status, personnel_status)
+            VALUES (:id, :name, :email, :role, :unit, :office, :local_ext, NULL, 'in-office', NULL, 'active')
         """), {
             "id": new_id, "name": staff.name, "email": staff.email,
             "role": staff.role, "unit": staff.office, "office": staff.office,
-            "local_ext": staff.local_ext, "portal_role": role,
+            "local_ext": staff.local_ext,
         })
         db.commit()
         row = db.execute(text("SELECT * FROM personnel WHERE id = :id"), {"id": new_id}).fetchone()
-        audit(db, "personnel.added", actor=user, target=staff.email, request=request, detail=f"role: {role or 'none'}")
+        audit(db, "personnel.added", actor=user, target=staff.email, request=request, detail=f"office: {staff.office}")
         return {"success": True, "data": public_person(row)}
     except Exception as e:
         db.rollback()
@@ -1925,32 +1964,36 @@ def add_personnel(staff: PersonnelBase, request: Request, user=Depends(verify_st
 
 @app.put("/api/personnel/{id}")
 def update_personnel(id: str, staff: PersonnelBase, request: Request, user=Depends(verify_staff_manager), db: Session = Depends(get_db)):
+    """Edits a personnel record (name, email, position, office, contact). The portal role
+    is changed in User Accounts. The email is also the sign-in identity, so a SuperAdmin
+    record can only be edited by a SuperAdmin, and a new email ends the person's sessions."""
     current = db.execute(text("SELECT * FROM personnel WHERE id = :id"), {"id": id}).fetchone()
     if not current:
         raise HTTPException(status_code=404, detail="Personnel record not found")
-    role = _clean_portal_role(staff.portal_role)
     _guard_head_staff_change(user, staff.office, current)
-    if user.portal_role == "PSO":
-        role = "PSO"
-    _guard_account_change(db, user, current, new_role=role)
+    _guard_account_change(db, user, current, new_role=current.portal_role)
+    _check_office(staff.office)
+    if current.account_status and current.portal_role and not _office_fits_role(current.portal_role, staff.office):
+        raise HTTPException(status_code=400, detail=(
+            f"{current.name} has a {current.portal_role} account, which can't be assigned to {staff.office}. "
+            "Change the account's role and office together in User Accounts."))
     try:
-        result = db.execute(text("""
+        db.execute(text("""
             UPDATE personnel
             SET name=:name, email=:email, role=:role,
-                unit=:unit, office=:office, local_ext=:local_ext, portal_role=:portal_role
+                unit=:unit, office=:office, local_ext=:local_ext
             WHERE id=:id
         """), {
             "name": staff.name, "email": staff.email, "role": staff.role,
             "unit": staff.office, "office": staff.office,
-            "local_ext": staff.local_ext, "portal_role": role, "id": id,
+            "local_ext": staff.local_ext, "id": id,
         })
-        # A new email or role takes effect at once: earlier sessions stop working.
-        if (current.email or "").lower() != staff.email.lower() or current.portal_role != role:
+        if (current.email or "").lower() != staff.email.lower():
             _end_other_sessions(db, id)
         db.commit()
         row = db.execute(text("SELECT * FROM personnel WHERE id = :id"), {"id": id}).fetchone()
         changes = [f"{k}: {getattr(current, k)} → {v}" for k, v in
-                   (("email", staff.email), ("portal_role", role), ("office", staff.office))
+                   (("email", staff.email), ("office", staff.office), ("role", staff.role))
                    if (getattr(current, k) or None) != (v or None)]
         audit(db, "personnel.updated", actor=user, target=current.email, request=request, detail="; ".join(changes) or None)
         return {"success": True, "data": public_person(row)}
@@ -1958,6 +2001,8 @@ def update_personnel(id: str, staff: PersonnelBase, request: Request, user=Depen
         raise
     except Exception as e:
         db.rollback()
+        if "Duplicate entry" in str(e) or "1062" in str(e):
+            raise HTTPException(status_code=400, detail="A staff member with this email already exists.")
         raise server_error("Error updating staff", e)
 
 @app.patch("/api/personnel/{id}/status")
@@ -1986,14 +2031,54 @@ def update_status(id: str, body: StatusUpdate, request: Request, user=Depends(ve
         db.rollback()
         raise server_error("Error updating status", e)
 
+class PersonnelStatusUpdate(BaseModel):
+    personnel_status: str = Field(max_length=16)
+
+@app.patch("/api/personnel/{id}/personnel-status")
+def update_personnel_status(id: str, body: PersonnelStatusUpdate, request: Request,
+                            user=Depends(verify_staff_manager), db: Session = Depends(get_db)):
+    """Marks a person inactive (they left the organization) or active again.
+    Inactive also deactivates their portal account and ends their sessions; their record,
+    PAP assignments, submissions and ratings stay. Making them active again doesn't
+    reactivate the account: that is done in User Accounts."""
+    if body.personnel_status not in PERSONNEL_STATUSES:
+        raise HTTPException(status_code=400, detail="Personnel status must be active or inactive.")
+    current = db.execute(text("SELECT * FROM personnel WHERE id = :id"), {"id": id}).fetchone()
+    if not current:
+        raise HTTPException(status_code=404, detail="Personnel record not found")
+    _guard_head_staff_change(user, current.office, current)
+    _guard_account_change(db, user, current, new_role=current.portal_role)
+    if current.id == user.id and body.personnel_status == "inactive":
+        raise HTTPException(status_code=400, detail="You can't mark yourself inactive.")
+    if body.personnel_status == "inactive":
+        _guard_last_superadmin(db, current)
+        db.execute(text("""UPDATE personnel SET personnel_status = 'inactive',
+                           account_status = CASE WHEN account_status IS NULL THEN NULL ELSE 'deactivated' END
+                           WHERE id = :id"""), {"id": id})
+        _end_other_sessions(db, id)
+    else:
+        db.execute(text("UPDATE personnel SET personnel_status = 'active' WHERE id = :id"), {"id": id})
+    db.commit()
+    audit(db, f"personnel.{body.personnel_status}", actor=user, target=current.email, request=request,
+          detail="account deactivated" if body.personnel_status == "inactive" and current.account_status == "active" else None)
+    return {"success": True}
+
 @app.delete("/api/personnel/{id}")
 def delete_personnel(id: str, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+    """Deletes a record entered by mistake. Someone with PAP focal-person history can't be
+    deleted (it would erase their name from those PAPs in every year): mark them inactive."""
     current = db.execute(text("SELECT * FROM personnel WHERE id = :id"), {"id": id}).fetchone()
     if not current:
         raise HTTPException(status_code=404, detail="Personnel record not found")
     if current.id == user.id:
         raise HTTPException(status_code=400, detail="You can't delete your own account.")
     _guard_account_change(db, user, current, new_role=None)
+    history = db.execute(text(
+        "SELECT COUNT(*) FROM pap_focal_persons WHERE focal_id = :id OR alternate_id = :id"), {"id": id}).scalar()
+    if history:
+        raise HTTPException(status_code=400, detail=(
+            f"{current.name} is focal person or alternate on {history} PAP assignment(s). Deleting would erase "
+            "that history, so mark them inactive instead (this also deactivates their account)."))
     try:
         db.execute(text("DELETE FROM personnel WHERE id=:id"), {"id": id})
         db.commit()
@@ -2002,6 +2087,218 @@ def delete_personnel(id: str, request: Request, user=Depends(verify_superadmin),
     except Exception as e:
         db.rollback()
         raise server_error("Error deleting staff", e)
+
+# ─────────────────────────────────────────────
+# User Accounts (SuperAdmin and RSSO)
+# A portal account is the account part of a personnel record: portal_role, account_status,
+# password_hash. Provisioning never creates a second record. Only a SuperAdmin can give
+# the SuperAdmin role or change a SuperAdmin account (_guard_account_change).
+# ─────────────────────────────────────────────
+ACCOUNT_STATUSES = ("active", "deactivated")
+PERSONNEL_STATUSES = ("active", "inactive")
+# Offices each role can be assigned to. RSSO staff work in the regional office (its
+# divisions, or "RSSO" itself); PSO staff in a province. SuperAdmin can be anywhere.
+def _role_offices(role: str) -> tuple:
+    """(Defined as a function: the office lists are declared further down this file.)"""
+    return {
+        "RSSO": RSSO_STAFF_OFFICES,
+        "PSO": tuple(PSO_OFFICES),
+        "SuperAdmin": RSSO_STAFF_OFFICES + tuple(PSO_OFFICES),
+    }.get(role, ())
+
+def _check_office(office: str) -> None:
+    if office not in _role_offices("SuperAdmin"):
+        raise HTTPException(status_code=400, detail=f"Unknown office: {office}")
+
+def _office_fits_role(role: str, office: Optional[str]) -> bool:
+    return office in _role_offices(role)
+
+def _check_role_office(role: Optional[str], office: Optional[str]) -> None:
+    if role not in PORTAL_ROLES:
+        raise HTTPException(status_code=400, detail="Choose a system role: SuperAdmin, RSSO or PSO.")
+    if not _office_fits_role(role, office):
+        allowed = "a province" if role == "PSO" else "the regional office (ORD, CRASD, SOCD or RSSO)"
+        raise HTTPException(status_code=400, detail=f"A {role} account must be assigned to {allowed}, not {office}.")
+
+def _guard_last_superadmin(db: Session, target) -> None:
+    """The last active SuperAdmin account can't be deactivated or lose its role."""
+    if target.portal_role != "SuperAdmin" or target.account_status != "active":
+        return
+    others = db.execute(text("""SELECT COUNT(*) FROM personnel WHERE portal_role = 'SuperAdmin'
+                                AND account_status = 'active' AND id <> :id"""), {"id": target.id}).scalar()
+    if not others:
+        raise HTTPException(status_code=400, detail="This is the last active SuperAdmin account.")
+
+def verify_account_provisioner(user=Depends(verify_session)):
+    """SuperAdmin, RSSO, or the head of a PSO office (who provisions PSO accounts for
+    their own office's staff only; see _guard_head_provision)."""
+    if user.portal_role in ("SuperAdmin", "RSSO") or _is_office_head(user):
+        return user
+    raise HTTPException(status_code=403, detail="Only RSSO, SuperAdmin or the head of an office can provision accounts.")
+
+def _guard_head_provision(user, target, role: str, office: str) -> None:
+    """A head of office provisions only PSO accounts, for their own office's staff."""
+    if user.portal_role in ("SuperAdmin", "RSSO"):
+        return
+    if target.office != user.office:
+        raise HTTPException(status_code=403, detail="Heads of office can only provision accounts for their own office's staff.")
+    if role != "PSO" or office != user.office:
+        raise HTTPException(status_code=403, detail=f"Heads of office can only provision PSO accounts in {user.office}.")
+
+def _account_target(db: Session, person_id: str):
+    row = db.execute(text("SELECT * FROM personnel WHERE id = :id"), {"id": person_id}).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Personnel record not found.")
+    return row
+
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+@app.get("/api/accounts")
+def list_accounts(user=Depends(verify_account_provisioner), db: Session = Depends(get_db)):
+    """Personnel records with their account details (never the password hash), and totals.
+    SuperAdmin and RSSO see everyone; a head of office sees their own office's staff."""
+    scoped = user.portal_role not in ("SuperAdmin", "RSSO")
+    rows = db.execute(text(f"""
+        SELECT id, name, email, role, office, portal_role, account_status, personnel_status,
+               password_hash IS NOT NULL AS has_password, account_created_at, created_at
+        FROM personnel {"WHERE office = :office" if scoped else ""} ORDER BY name
+    """), {"office": user.office} if scoped else {}).fetchall()
+    people = []
+    for r in rows:
+        d = dict(r._mapping)
+        d["has_password"] = bool(d["has_password"])
+        d["is_office_head"] = _is_office_head(r)
+        people.append(d)
+    return {
+        "summary": {
+            "accounts": sum(1 for p in people if p["account_status"]),
+            "active": sum(1 for p in people if p["account_status"] == "active"),
+            "deactivated": sum(1 for p in people if p["account_status"] == "deactivated"),
+            "not_provisioned": sum(1 for p in people if not p["account_status"] and p["personnel_status"] == "active"),
+        },
+        "people": people,
+    }
+
+class ProvisionRequest(BaseModel):
+    portal_role: str = Field(max_length=16)
+    office: str = Field(max_length=100)
+    auth: str = Field(max_length=16)        # "google" | "password"
+    password: Optional[str] = Field(default=None, max_length=PASSWORD_MAX_LENGTH)
+    account_status: str = Field(default="active", max_length=16)
+
+@app.post("/api/accounts/{person_id}/provision")
+def provision_account(person_id: str, body: ProvisionRequest, request: Request,
+                      user=Depends(verify_account_provisioner), db: Session = Depends(get_db)):
+    """Gives an existing personnel record a portal account. The account uses the record's
+    own email, so Google sign-in matches it; a password is optional."""
+    target = _account_target(db, person_id)
+    _guard_head_provision(user, target, body.portal_role, body.office)
+    if target.account_status:
+        raise HTTPException(status_code=409, detail=f"{target.name} already has a portal account.")
+    if target.personnel_status != "active":
+        raise HTTPException(status_code=400, detail=f"{target.name} is marked inactive. Mark them active in the Personnel Directory first.")
+    if not EMAIL_PATTERN.match(target.email or ""):
+        raise HTTPException(status_code=400, detail="The personnel record's email isn't valid. Correct it in the Personnel Directory first.")
+    _guard_account_change(db, user, target, new_role=body.portal_role)
+    _check_role_office(body.portal_role, body.office)
+    if body.account_status not in ACCOUNT_STATUSES:
+        raise HTTPException(status_code=400, detail="Account status must be active or deactivated.")
+    if body.auth not in ("google", "password"):
+        raise HTTPException(status_code=400, detail="Choose Google sign-in or a password.")
+    password_hash = None
+    if body.auth == "password":
+        problem = password_problem(body.password or "", target.email)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+        password_hash = hash_password(body.password)
+    result = db.execute(text("""
+        UPDATE personnel SET portal_role = :role, office = :office, unit = :office,
+               account_status = :status, account_created_at = :now,
+               password_hash = COALESCE(:hash, password_hash)
+        WHERE id = :id AND account_status IS NULL
+    """), {"role": body.portal_role, "office": body.office, "status": body.account_status,
+           "now": datetime.utcnow().replace(microsecond=0), "hash": password_hash, "id": target.id})
+    if result.rowcount != 1:   # someone provisioned it a moment ago
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"{target.name} already has a portal account.")
+    _end_other_sessions(db, target.id)
+    db.commit()
+    audit(db, "account.provisioned", actor=user, target=target.email, request=request,
+          detail=f"role: {body.portal_role}; office: {body.office}; sign-in: {body.auth}; status: {body.account_status}")
+    return {"success": True}
+
+class AccountUpdate(BaseModel):
+    portal_role: str = Field(max_length=16)
+    office: str = Field(max_length=100)
+
+@app.patch("/api/accounts/{person_id}")
+def update_account(person_id: str, body: AccountUpdate, request: Request,
+                   user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+    """Changes an account's system role and office together, so they always fit.
+    A role change ends the person's sessions; an office change applies on their next request."""
+    target = _account_target(db, person_id)
+    if not target.account_status:
+        raise HTTPException(status_code=400, detail=f"{target.name} has no portal account yet.")
+    _guard_account_change(db, user, target, new_role=body.portal_role)
+    _check_role_office(body.portal_role, body.office)
+    if target.id == user.id and body.portal_role != target.portal_role:
+        raise HTTPException(status_code=400, detail="You can't change your own role.")
+    if target.portal_role == "SuperAdmin" and body.portal_role != "SuperAdmin":
+        _guard_last_superadmin(db, target)
+    db.execute(text("UPDATE personnel SET portal_role = :role, office = :office, unit = :office WHERE id = :id"),
+               {"role": body.portal_role, "office": body.office, "id": target.id})
+    if body.portal_role != target.portal_role:
+        _end_other_sessions(db, target.id)
+    db.commit()
+    if body.portal_role != target.portal_role:
+        audit(db, "account.role_changed", actor=user, target=target.email, request=request,
+              detail=f"{target.portal_role or 'none'} → {body.portal_role}")
+    if body.office != target.office:
+        audit(db, "account.office_changed", actor=user, target=target.email, request=request,
+              detail=f"{target.office} → {body.office}")
+    return {"success": True}
+
+def _set_account_status(db: Session, user, person_id: str, status: str, request: Request) -> dict:
+    target = _account_target(db, person_id)
+    if not target.account_status:
+        raise HTTPException(status_code=400, detail=f"{target.name} has no portal account yet.")
+    _guard_account_change(db, user, target, new_role=target.portal_role)
+    if status == "deactivated":
+        if target.id == user.id:
+            raise HTTPException(status_code=400, detail="You can't deactivate your own account.")
+        _guard_last_superadmin(db, target)
+    elif target.personnel_status != "active":
+        raise HTTPException(status_code=400, detail=f"{target.name} is marked inactive. Mark them active in the Personnel Directory first.")
+    db.execute(text("UPDATE personnel SET account_status = :s WHERE id = :id"), {"s": status, "id": target.id})
+    if status == "deactivated":
+        _end_other_sessions(db, target.id)
+    db.commit()
+    audit(db, "account.deactivated" if status == "deactivated" else "account.activated",
+          actor=user, target=target.email, request=request)
+    return {"success": True}
+
+@app.post("/api/accounts/{person_id}/deactivate")
+def deactivate_account(person_id: str, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+    """Stops the account from signing in and ends its sessions. The personnel record and
+    everything linked to it stay."""
+    return _set_account_status(db, user, person_id, "deactivated", request)
+
+@app.post("/api/accounts/{person_id}/activate")
+def activate_account(person_id: str, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+    return _set_account_status(db, user, person_id, "active", request)
+
+@app.delete("/api/accounts/{person_id}/password")
+def remove_password(person_id: str, request: Request, user=Depends(verify_superadmin), db: Session = Depends(get_db)):
+    """Removes the portal password: the account then signs in with Google only."""
+    target = _account_target(db, person_id)
+    _guard_account_change(db, user, target, new_role=target.portal_role)
+    if not target.password_hash:
+        return {"success": True}
+    db.execute(text("UPDATE personnel SET password_hash = NULL WHERE id = :id"), {"id": target.id})
+    _end_other_sessions(db, target.id)
+    db.commit()
+    audit(db, "password.removed", actor=user, target=target.email, request=request)
+    return {"success": True}
 
 # ─────────────────────────────────────────────
 # PAP Endpoints
@@ -3390,20 +3687,22 @@ def _assignment_progress(db, pairs, today) -> dict:
         out[(pap_id, office)] = prog
     return out
 
-@app.get("/api/me/profile")
-def get_my_profile(year: Optional[int] = None, user=Depends(verify_session), db: Session = Depends(get_db)):
-    """The signed-in account's own profile: its directory record and the PAPs it is focal
-    person or alternate for, one year at a time.
-    Takes no person id: the account always comes from the session, so nobody can read
-    another account's profile by changing the address. Read-only; grants nothing."""
+def _person_profile(db, user, year: Optional[int], private: bool) -> dict:
+    """One person's profile: their directory record and the PAPs they are focal person or
+    alternate for, one year at a time. Shared by My Profile and Personnel Profiles, so both
+    show the same figures. Assignments are read from that year's own PAP rows (copying a
+    year creates new PAPs and focal rows), so past years keep their own focal persons.
+    private: the person is the viewer, so sign-in details are included."""
     today = _manila_today()
     account = public_person(user)
     account.pop("sessions_valid_after", None)
     account["status"] = effective_status(account.get("status"), statuses_from_leaves(db, today).get(user.id))
     account["is_office_head"] = _is_office_head(user)
-    account["has_password"] = bool(user.password_hash)
-    # Every directory record can sign in; the portal has no deactivated accounts.
-    account["account_status"] = "active"
+    if private:
+        account["has_password"] = bool(user.password_hash)
+    # None = no portal account yet; "active" or "deactivated" (User Accounts).
+    account["account_status"] = getattr(user, "account_status", "active")
+    account["personnel_status"] = getattr(user, "personnel_status", "active")
 
     # Years this account has assignments in, so the year filter only offers useful years.
     my_years = sorted({int(r[0]) for r in db.execute(text("""
@@ -3477,6 +3776,53 @@ def get_my_profile(year: Optional[int] = None, user=Depends(verify_session), db:
         },
         "assignments": assignments,
     }
+
+@app.get("/api/me/profile")
+def get_my_profile(year: Optional[int] = None, user=Depends(verify_session), db: Session = Depends(get_db)):
+    """The signed-in account's own profile.
+    Takes no person id: the account always comes from the session, so nobody can read
+    another account's profile by changing the address. Read-only; grants nothing."""
+    return _person_profile(db, user, year, private=True)
+
+def _people_scope(user):
+    """Which personnel a viewer may open in Personnel Profiles, as (SQL condition, params).
+    SuperAdmin and RSSO: everyone. PSO (heads included): their own province's staff.
+    Any other account: only themselves. Narrower than /api/personnel, never wider."""
+    if user.portal_role in ("SuperAdmin", "RSSO"):
+        return "1 = 1", {}
+    if user.portal_role == "PSO" and user.office in PSO_OFFICES:
+        return "(office = :scope_office OR id = :scope_me)", {"scope_office": user.office, "scope_me": user.id}
+    return "id = :scope_me", {"scope_me": user.id}
+
+PEOPLE_FIELDS = ("id, name, role, unit, office, portal_role, email, photo_url, status, local_ext, "
+                 "account_status, personnel_status")
+
+@app.get("/api/people")
+def list_people(user=Depends(verify_session), db: Session = Depends(get_db)):
+    """Personnel the viewer may open in Personnel Profiles (see _people_scope), with today's
+    status. Search, filters and paging happen in the browser over this one list."""
+    where, params = _people_scope(user)
+    rows = db.execute(text(f"SELECT {PEOPLE_FIELDS} FROM personnel WHERE {where} ORDER BY name"), params).fetchall()
+    on_leave = statuses_from_leaves(db, _manila_today())
+    people = []
+    for r in rows:
+        d = dict(r._mapping)
+        d["status"] = effective_status(d.get("status"), on_leave.get(d["id"]))
+        people.append(d)
+    return people
+
+@app.get("/api/people/{person_id}/profile")
+def get_person_profile(person_id: str, year: Optional[int] = None,
+                       user=Depends(verify_session), db: Session = Depends(get_db)):
+    """One person's profile for a year, if the viewer may open it (see _people_scope).
+    Someone outside the viewer's scope gets 404, the same as an unknown id, so the
+    address can't be used to find out who exists. Read-only; grants nothing."""
+    where, params = _people_scope(user)
+    person = db.execute(text(f"SELECT * FROM personnel WHERE id = :pid AND {where}"),
+                        {**params, "pid": person_id}).fetchone()
+    if not person:
+        raise HTTPException(status_code=404, detail="Person not found.")
+    return _person_profile(db, person, year, private=person.id == user.id)
 
 def _pap_periods(db, pap_id: str) -> list:
     """The periods a PAP's activities fall in, in calendar order."""

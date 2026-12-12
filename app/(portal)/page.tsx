@@ -5,7 +5,7 @@ import type { Announcement } from "@/lib/types";
 import AnnouncementCard from "./comms/announcement-card";
 import { ArrowUpRight } from "lucide-react";
 import { modulesFor } from "@/lib/nav";
-import { getProfile } from "@/lib/profile";
+import { getProfile } from "@/lib/profile-server";
 import MyProjectsWidget from "./my-projects-widget";
 
 

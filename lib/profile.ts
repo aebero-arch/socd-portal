@@ -1,7 +1,9 @@
-import { getJson } from "@/lib/api/server";
 import type { PortalRole, StaffMember } from "@/lib/types";
 
-/** The signed-in account's directory record, as GET /api/me/profile returns it. */
+// Types and helpers for My Profile and Personnel Profiles. Safe to import from client
+// components; the server-side loaders are in lib/profile-server.ts.
+
+/** A person's directory record, as GET /api/me/profile and /api/people/{id}/profile return it. */
 export type ProfileAccount = {
   id: string;
   name: string;
@@ -15,11 +17,22 @@ export type ProfileAccount = {
   photo_url: string | null;
   /** Today's work status (an approved leave covering today wins). */
   status: StaffMember["status"];
-  /** Every directory record can sign in; the portal has no deactivated accounts. */
-  account_status: "active";
+  /** Portal account: null = not provisioned yet (User Accounts). */
+  account_status: AccountStatus | null;
+  /** The person, apart from the account: inactive once they leave. */
+  personnel_status: PersonnelStatus;
   is_office_head: boolean;
-  has_password: boolean;
+  /** Only on the viewer's own profile. */
+  has_password?: boolean;
 };
+
+export type AccountStatus = "active" | "deactivated";
+export type PersonnelStatus = "active" | "inactive";
+
+/** How a record's account reads on screen: "Account active", "Not provisioned", "Account deactivated". */
+export function accountLabel(status: AccountStatus | null | undefined): string {
+  return status === "active" ? "Account active" : status === "deactivated" ? "Account deactivated" : "Not provisioned";
+}
 
 export type Designation = "primary" | "alternate";
 
@@ -61,15 +74,23 @@ export type Profile = {
   assignments: Assignment[];
 };
 
-/**
- * The signed-in account's profile for a year (default: the current year, or the latest
- * year with assignments). Always the session's own account: the API takes no person id.
- */
-export function getProfile(year?: number) {
-  return getJson<Profile>(year ? `/api/me/profile?year=${year}` : "/api/me/profile");
-}
-
 /** Service names are upper-case in the data; shown in title case. */
 export function serviceTitle(s: string | null | undefined) {
   return s ? s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : "No service yet";
 }
+
+/** One row of the Personnel Profiles list (GET /api/people). */
+export type PersonSummary = {
+  id: string;
+  name: string;
+  role: string | null;
+  unit: string | null;
+  office: string | null;
+  portal_role: PortalRole | null;
+  email: string;
+  photo_url: string | null;
+  status: StaffMember["status"];
+  local_ext: string | null;
+  account_status: AccountStatus | null;
+  personnel_status: PersonnelStatus;
+};

@@ -1,34 +1,66 @@
-import { getJson, getServerToken } from "@/lib/api/server";
 import PageHeader from "@/components/page-header";
+import RetryButton from "@/components/retry-button";
 import { getMe } from "@/lib/me";
-import type { StaffMember, PortalRole } from "@/lib/types";
-import PersonnelDirectoryClient from "./personnel-directory-client";
+import { getPeople, getPersonProfile, yearParam } from "@/lib/profile-server";
+import DirectoryClient from "./directory-client";
 
 export const dynamic = "force-dynamic";
 
 export const metadata = {
   title: "Personnel Directory — SOCD Portal",
-  description: "Internal database of PSA Region XI personnel",
+  description: "PSA Region XI personnel, their details and PAP assignments",
 };
 
-export default async function DirectoryPage() {
-  const token = await getServerToken();
-  if (!token) {
-    return <div className="text-sm text-ink-400">Unauthorized. Please log in.</div>;
+// Personnel Directory: search personnel and see each person's details, account status and
+// PAP assignments by year, and (for those allowed) add, edit, import and export records.
+// Who appears is decided by the API (GET /api/people): SuperAdmin and RSSO see everyone,
+// PSO accounts their own province's staff. Portal accounts are managed in User Accounts.
+export default async function DirectoryPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ person?: string; year?: string }>;
+}) {
+  const [{ person, year }, me, peopleRes] = await Promise.all([searchParams, getMe(), getPeople()]);
+
+  if (!peopleRes.data) {
+    return (
+      <div>
+        <PageHeader title="Personnel Directory" />
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <p className="text-red-700">The personnel list could not be loaded.</p>
+          <RetryButton />
+        </div>
+      </div>
+    );
   }
-  // Personnel and the signed-in user load in parallel.
-  const [staffRes, me] = await Promise.all([getJson<StaffMember[]>("/api/personnel"), getMe()]);
-  const staff: StaffMember[] = staffRes.data ?? [];
-  const userRole: PortalRole | null = me?.portal_role ?? null;
-  const userOffice: string | null = me?.office ?? null;
-  // Heads of PSO offices manage their own office's staff.
-  const isHead = !!me?.is_office_head;
+
+  const people = peopleRes.data;
+  // Open the person in the address, else the viewer, else the first in the list.
+  const firstId =
+    (person && people.some((p) => p.id === person) ? person : null) ??
+    (me && people.some((p) => p.id === me.id) ? me.id : null) ??
+    people[0]?.id ??
+    null;
+  const chosenYear = yearParam(year);
+  const first = firstId ? await getPersonProfile(firstId, chosenYear) : null;
 
   return (
     <div>
       <PageHeader title="Personnel Directory" />
-
-      <PersonnelDirectoryClient staff={staff} userRole={userRole} userOffice={userOffice} isHead={isHead} />
+      <DirectoryClient
+        people={people}
+        viewer={{
+          id: me?.id ?? null,
+          role: me?.portal_role ?? null,
+          office: me?.office ?? null,
+          isHead: !!me?.is_office_head,
+        }}
+        initialId={firstId}
+        initialYear={chosenYear}
+        initialProfile={first?.data ?? null}
+        initialStatus={first?.status ?? 0}
+        openDetail={!!person}
+      />
     </div>
   );
 }
