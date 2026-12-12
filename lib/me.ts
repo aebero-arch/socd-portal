@@ -13,6 +13,7 @@ export type Me = {
   has_password?: boolean;
   /** Head of a PSO office (position Chief Statistical Specialist or Officer-in-Charge…). */
   is_office_head?: boolean;
+  photo_url?: string | null;
 };
 
 export type MeResult = {

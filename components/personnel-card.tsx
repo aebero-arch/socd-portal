@@ -1,7 +1,7 @@
 import { Mail, Phone } from "lucide-react";
 import type { StaffMember } from "@/lib/types";
 
-const statusStyles: Record<StaffMember["status"], { label: string; dot: string; text: string }> = {
+export const statusStyles: Record<StaffMember["status"], { label: string; dot: string; text: string }> = {
   "in-office": { label: "In office", dot: "bg-accent", text: "text-accent-600" },
   wfh: { label: "WFH", dot: "bg-warm", text: "text-warm" },
   "on-leave": { label: "On leave", dot: "bg-ink-400", text: "text-ink-400" },

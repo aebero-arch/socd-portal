@@ -14,7 +14,7 @@ Projects), year-end ratings, trainings, leave schedule and division links.
 
 | Module | What it does |
 |---|---|
-| 00 Dashboard | Latest announcements, plus staff count, pending leave requests, activities no province has submitted yet, and upcoming trainings. PSO accounts see their own province's staff count and PAP progress instead. |
+| 00 Dashboard | Your assigned projects (a short list linking to My profile), latest announcements, plus staff count, pending leave requests, activities no province has submitted yet, and upcoming trainings. PSO accounts see their own province's staff count and PAP progress instead. |
 | 01 Personnel Directory | Staff list for the whole region with office, role and status, filterable by office and exportable to CSV. SuperAdmin adds, edits and imports staff (CSV or Excel). |
 | 02 PAP Monitoring | One year at a time (year dropdown), with PAPs grouped by Service. Each PAP card lists its regional focal person, then its focal person per province (a PSO account sees its own province only). Each PAP has a tab per province where the province records submissions and the province's focal person and alternate are shown; RSSO can set them for any province and a PSO account for its own. RSSO also gets the switch that shows or hides the year's ratings from PSO accounts. |
 | 04 Trainings | Upcoming and past trainings, sign-ups, materials links and attendance. |
@@ -22,6 +22,7 @@ Projects), year-end ratings, trainings, leave schedule and division links.
 | 06 Comms & Announcements | Announcements for everyone or for selected offices, with optional link and pinning. SuperAdmin and RSSO post, edit and delete; everyone else sees the ones meant for them. The latest three show on the Dashboard. |
 | 07 Links & Resources | Division links by category. |
 | 08 PAP Ratings | Hidden while the Field Awards ratings are built (see Ratings below). |
+| My Profile | Every account, from its name in the top bar: its own directory details, role and status, and the PAPs it is focal person or alternate for in a chosen year (primary or alternate, office, partner, deliverables submitted, overdue and next due), with totals. Shows only the signed-in account (`GET /api/me/profile` takes no person id) and grants nothing new. |
 | PAP Configuration | SuperAdmin and RSSO only, one year at a time: create PAPs, set their Service, add activities (or import them from Excel), choose what each activity is rated for, put activities in order within their period (drag the handle, or use its up/down arrows), assign the regional focal person and the focal persons per province, and copy a year's PAPs into the next. |
 
 ### Due dates and actual dates
@@ -262,6 +263,9 @@ You need Node.js 20 or newer and Python 3.11 or newer.
    This sets up the Python environment the first time, installs dependencies,
    starts the API on port 8000 in a second window, and starts the website on
    port 3000.
+
+   On a Mac (or Linux), run `./start.sh` instead. It does the same, but runs
+   the API in the background of the same terminal; Ctrl+C stops both.
 3. Open `http://localhost:3000`.
 
 You don't need to create any tables. The API creates missing tables and adds

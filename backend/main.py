@@ -3338,6 +3338,146 @@ def get_notifications(user=Depends(verify_session), db: Session = Depends(get_db
         {(i["activity_id"], i["office"]) for i in office["items"]} if office else set()))
     return {"today": today.isoformat(), "due_soon_days": DUE_SOON_DAYS, "mine": mine, "office": office, "count": count}
 
+# ─────────────────────────────────────────────
+# My Profile (the signed-in account only)
+# ─────────────────────────────────────────────
+def _assignment_progress(db, pairs, today) -> dict:
+    """(pap_id, office) → deliverable progress for that assignment: total, submitted, overdue
+    and the next due date. A regional assignment counts every province and domain the PAP
+    covers. Due dates follow _open_deliverables: an approved extension, then the province's
+    own due date, then the regional one."""
+    if not pairs:
+        return {}
+    pap_ids = list({p for p, _ in pairs})
+    acts = db.execute(text("""
+        SELECT pm.id, pm.pap_id, pm.deadline, p.offices
+        FROM pap_monitoring pm JOIN paps p ON p.id = pm.pap_id
+        WHERE pm.pap_id IN :ids AND pm.deadline IS NOT NULL
+    """).bindparams(bindparam("ids", expanding=True)), {"ids": pap_ids}).fetchall()
+    subs = {}
+    if acts:
+        subs = {
+            (r.pap_monitoring_id, r.office): r
+            for r in db.execute(text("""
+                SELECT pap_monitoring_id, office, actual_submission, extension_date, due_end FROM pap_submissions
+                WHERE pap_monitoring_id IN :ids
+            """).bindparams(bindparam("ids", expanding=True)), {"ids": [a.id for a in acts]}).fetchall()
+        }
+    out = {}
+    for pap_id, office in pairs:
+        prog = {"total": 0, "submitted": 0, "overdue": 0, "next_due": None}
+        for a in (x for x in acts if x.pap_id == pap_id):
+            covered = _pap_coverage(a.offices)
+            offices = covered if office == REGIONAL_FOCAL else [o for o in [office] if o in covered]
+            for o in offices:
+                sub = subs.get((a.id, o))
+                prog["total"] += 1
+                if sub and sub.actual_submission:
+                    prog["submitted"] += 1
+                    continue
+                if sub and sub.extension_date:
+                    due = _to_date(sub.extension_date)
+                elif sub and sub.due_end:
+                    due = _to_date(sub.due_end)
+                else:
+                    due = _to_date(a.deadline)
+                if due < today:
+                    prog["overdue"] += 1
+                elif prog["next_due"] is None or due < prog["next_due"]:
+                    prog["next_due"] = due
+        if prog["next_due"]:
+            prog["next_due"] = prog["next_due"].isoformat()
+        out[(pap_id, office)] = prog
+    return out
+
+@app.get("/api/me/profile")
+def get_my_profile(year: Optional[int] = None, user=Depends(verify_session), db: Session = Depends(get_db)):
+    """The signed-in account's own profile: its directory record and the PAPs it is focal
+    person or alternate for, one year at a time.
+    Takes no person id: the account always comes from the session, so nobody can read
+    another account's profile by changing the address. Read-only; grants nothing."""
+    today = _manila_today()
+    account = public_person(user)
+    account.pop("sessions_valid_after", None)
+    account["status"] = effective_status(account.get("status"), statuses_from_leaves(db, today).get(user.id))
+    account["is_office_head"] = _is_office_head(user)
+    account["has_password"] = bool(user.password_hash)
+    # Every directory record can sign in; the portal has no deactivated accounts.
+    account["account_status"] = "active"
+
+    # Years this account has assignments in, so the year filter only offers useful years.
+    my_years = sorted({int(r[0]) for r in db.execute(text("""
+        SELECT DISTINCT p.year FROM pap_focal_persons fp JOIN paps p ON p.id = fp.pap_id
+        WHERE p.year IS NOT NULL AND (fp.focal_id = :me OR fp.alternate_id = :me)
+    """), {"me": user.id}).fetchall()}, reverse=True)
+    info = _pap_years(db)
+    current = info["current_year"]
+    if year is not None:
+        chosen = _clean_year(year)
+    elif current in my_years or not my_years:
+        chosen = info["default_year"] if not my_years else current
+    else:
+        earlier = [y for y in my_years if y < current]
+        chosen = earlier[0] if earlier else my_years[-1]
+
+    rows = db.execute(text("""
+        SELECT fp.pap_id, fp.office, fp.focal_id, fp.alternate_id,
+               p.name AS pap_name, p.service, p.year,
+               f.name AS focal_name, a.name AS alternate_name
+        FROM pap_focal_persons fp
+        JOIN paps p ON p.id = fp.pap_id
+        LEFT JOIN personnel f ON f.id = fp.focal_id
+        LEFT JOIN personnel a ON a.id = fp.alternate_id
+        WHERE p.year = :y AND (fp.focal_id = :me OR fp.alternate_id = :me)
+    """), {"y": chosen, "me": user.id}).fetchall()
+    progress = _assignment_progress(db, [(r.pap_id, r.office) for r in rows], today)
+
+    # One entry per PAP; a person can hold it for more than one office (e.g. a province
+    # and its domain). The PAP counts as primary if they are the focal person anywhere.
+    office_order = {o: i for i, o in enumerate([REGIONAL_FOCAL, *DOMAIN_OFFICES])}
+    by_pap = {}
+    for r in rows:
+        primary = r.focal_id == user.id
+        pap = by_pap.setdefault(r.pap_id, {
+            "pap_id": r.pap_id, "pap_name": r.pap_name, "service": r.service, "year": r.year,
+            "designation": "alternate", "offices": [],
+        })
+        if primary:
+            pap["designation"] = "primary"
+        prog = progress.get((r.pap_id, r.office), {})
+        pap["offices"].append({
+            "office": r.office,
+            "designation": "primary" if primary else "alternate",
+            # The other person of the pair, so they know who to coordinate with.
+            "partner_name": r.alternate_name if primary else r.focal_name,
+            **prog,
+        })
+    assignments = list(by_pap.values())
+    for pap in assignments:
+        pap["offices"].sort(key=lambda o: office_order.get(o["office"], 99))
+        pap["total"] = sum(o.get("total", 0) for o in pap["offices"])
+        pap["submitted"] = sum(o.get("submitted", 0) for o in pap["offices"])
+        pap["overdue"] = sum(o.get("overdue", 0) for o in pap["offices"])
+        dues = [o["next_due"] for o in pap["offices"] if o.get("next_due")]
+        pap["next_due"] = min(dues) if dues else None
+    service_order = {s: i for i, s in enumerate(PAP_SERVICES)}
+    assignments.sort(key=lambda p: (0 if p["designation"] == "primary" else 1,
+                                    service_order.get(p["service"], 99), (p["pap_name"] or "").lower()))
+
+    return {
+        "account": account,
+        "year": chosen,
+        "current_year": current,
+        "years": sorted(set(my_years) | {chosen, current}, reverse=True),
+        "summary": {
+            "total": len(assignments),
+            "primary": sum(1 for p in assignments if p["designation"] == "primary"),
+            "alternate": sum(1 for p in assignments if p["designation"] == "alternate"),
+            "services": len({p["service"] for p in assignments if p["service"]}),
+        },
+        "assignments": assignments,
+    }
+
 def _pap_periods(db, pap_id: str) -> list:
     """The periods a PAP's activities fall in, in calendar order."""
     rows = db.execute(text("SELECT DISTINCT activity_type, quarter, month FROM pap_monitoring WHERE pap_id = :p"),

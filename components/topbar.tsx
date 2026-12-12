@@ -3,6 +3,7 @@ import { KeyRound, LogOut } from "lucide-react";
 import { logout } from "@/app/login/actions";
 import { getMe } from "@/lib/me";
 import { getNotifications } from "@/lib/notifications";
+import Avatar from "./avatar";
 import NotificationBell from "./notification-bell";
 import { SidebarToggle } from "./sidebar-shell";
 
@@ -11,13 +12,6 @@ export default async function Topbar() {
   const [me, notifications] = await Promise.all([getMe(), getNotifications()]);
   const name = me?.name ?? "";
   const role = me?.portal_role ? `${me.portal_role}${me.office ? ` · ${me.office}` : ""}` : me?.role ?? "";
-  const initials = name
-    .split(" ")
-    .filter(Boolean)
-    .map((n) => n[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2);
 
   return (
     <header className="h-14 border-b border-border bg-surface/80 backdrop-blur flex items-center justify-between gap-3 px-3 sm:px-6 md:px-8 sticky top-0 z-30">
@@ -27,10 +21,15 @@ export default async function Topbar() {
       </div>
       <div className="flex items-center gap-1.5 sm:gap-3" title={role}>
         <NotificationBell data={notifications} />
-        <div className="w-8 h-8 rounded-full bg-accent text-white flex items-center justify-center text-xs font-medium">
-          {initials}
-        </div>
-        <p className="hidden sm:block text-sm font-medium">{name}</p>
+        <Link
+          href="/profile"
+          className="flex items-center gap-2 rounded-full sm:rounded-md p-0.5 sm:pr-2 hover:bg-ink/5 transition-colors"
+          title="My profile"
+          aria-label="My profile"
+        >
+          <Avatar name={name} photoUrl={me?.photo_url} className="w-8 h-8 text-xs" />
+          <span className="hidden sm:block text-sm font-medium">{name}</span>
+        </Link>
         <Link
           href="/account"
           className="text-ink-400 hover:text-ink transition-colors p-1.5 rounded-md hover:bg-ink/5 flex items-center justify-center"

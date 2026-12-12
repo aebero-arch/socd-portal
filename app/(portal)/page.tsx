@@ -5,6 +5,8 @@ import type { Announcement } from "@/lib/types";
 import AnnouncementCard from "./comms/announcement-card";
 import { ArrowUpRight } from "lucide-react";
 import { modulesFor } from "@/lib/nav";
+import { getProfile } from "@/lib/profile";
+import MyProjectsWidget from "./my-projects-widget";
 
 
 type RegionStats = {
@@ -43,11 +45,12 @@ function getFirstName(fullName: string) {
 }
 
 export default async function Home() {
-  // The user, the stats and the latest announcements load in parallel.
-  const [user, statsRes, announcementsRes] = await Promise.all([
+  // The user, the stats, the latest announcements and the user's assigned projects load in parallel.
+  const [user, statsRes, announcementsRes, profileRes] = await Promise.all([
     getMe(),
     getJson<RegionStats | ProvinceStats>("/api/stats"),
     getJson<Announcement[]>("/api/announcements?limit=3"),
+    getProfile(),
   ]);
   const isPSO = user?.portal_role === "PSO";
   const statsData = statsRes.data;
@@ -101,6 +104,8 @@ export default async function Home() {
           ))}
         </div>
       )}
+
+      <MyProjectsWidget profile={profileRes.data} />
 
       <div className="mt-9 mb-3 flex items-baseline justify-between gap-3">
         <h2 className="font-display font-semibold text-base">Announcements</h2>
